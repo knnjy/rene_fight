@@ -31,6 +31,8 @@ class ProgressModeTests(unittest.TestCase):
         game.regular_kills = 0
         game.progress_stage = "regular"
         game.boss = None
+        game.endless_mini_boss_spawned = False
+        game.endless_final_boss_spawned = False
         game.game_over = False
         return game
 
@@ -355,6 +357,43 @@ class ProgressModeTests(unittest.TestCase):
 
         self.assertFalse(game.won)
         self.assertFalse(game.game_over)
+
+    def test_endless_bosses_spawn_at_score_thresholds_once(self):
+        game = self.make_game()
+        game.attack_speed_powerup = object()
+        game.score = 950
+
+        with patch.object(LeBronMiniBoss, "_load_animations"):
+            game._register_enemy_kill(Enemy.__new__(Enemy))
+
+        self.assertEqual(game.score, 1000)
+        self.assertIsInstance(game.boss, LeBronMiniBoss)
+        self.assertTrue(game.endless_mini_boss_spawned)
+        self.assertFalse(game.endless_final_boss_spawned)
+        self.assertFalse(game._should_spawn_regular_enemies())
+
+        mini_boss = game.boss
+        game.score = 2950
+        game._register_enemy_kill(Enemy.__new__(Enemy))
+        self.assertEqual(game.score, 3000)
+        self.assertIs(game.boss, mini_boss)
+        self.assertFalse(game.endless_final_boss_spawned)
+
+        mini_boss.alive = False
+        with patch.object(WaterMonarchFinalBoss, "_load_animations"):
+            game._register_enemy_kill(mini_boss)
+
+        self.assertIsInstance(game.boss, WaterMonarchFinalBoss)
+        self.assertEqual(game.score, 3050)
+        self.assertTrue(game.endless_final_boss_spawned)
+        self.assertFalse(game._should_spawn_regular_enemies())
+
+        final_boss = game.boss
+        final_boss.alive = False
+        game.score = 5000
+        game._register_enemy_kill(Enemy.__new__(Enemy))
+        self.assertIs(game.boss, final_boss)
+        self.assertTrue(game._should_spawn_regular_enemies())
 
     def test_progress_bar_tracks_kills_and_boss_health(self):
         game = self.make_game()

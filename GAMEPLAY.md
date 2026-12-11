@@ -13,6 +13,7 @@ Press `R` after a run ends to restart in the same mode. Return to the main menu 
 ### Endless mode
 
 - Regular enemies continue to spawn in groups as the run goes on.
+- At 1,000 score, the mini-boss appears once; at 3,000 score, the final boss appears once. Regular enemy group spawns pause while either boss is alive and resume after it is defeated.
 - There is no time limit or victory condition. The run ends when Rene is defeated.
 - The progress bar used by Progress mode is not shown.
 

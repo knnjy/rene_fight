@@ -40,6 +40,8 @@ PROGRESS_REGULAR_KILLS = 10
 MINI_BOSS_HP = 10
 FINAL_BOSS_HP = 20
 PROGRESS_SEGMENTS = 3
+ENDLESS_MINI_BOSS_SCORE = 1000
+ENDLESS_FINAL_BOSS_SCORE = 3000
 
 
 class EnemyCarriedItem:
@@ -227,6 +229,8 @@ class Game:
         self.regular_kills = 0
         self.progress_stage = "regular"
         self.boss = None
+        self.endless_mini_boss_spawned = False
+        self.endless_final_boss_spawned = False
         self.attack_speed_powerup = None
         self.attack_speed_powerup_pending = False
         self.health_powerups = []
@@ -313,6 +317,10 @@ class Game:
             self.attack_speed_powerup_pending = True
             self._attach_pending_attack_speed_powerup()
 
+        if self.game_mode == GAME_MODE_ENDLESS:
+            self._maybe_spawn_endless_boss()
+            return
+
         if self.game_mode != GAME_MODE_PROGRESS:
             return
 
@@ -330,6 +338,29 @@ class Game:
             if self.regular_kills >= PROGRESS_REGULAR_KILLS:
                 self.progress_stage = "mini_boss"
                 self._spawn_boss("mini")
+
+    def _maybe_spawn_endless_boss(self):
+        if self.boss is not None and self.boss.alive:
+            return
+
+        if (
+            not self.endless_mini_boss_spawned
+            and self.score >= ENDLESS_MINI_BOSS_SCORE
+        ):
+            self.endless_mini_boss_spawned = True
+            self._spawn_boss("mini")
+        elif (
+            self.endless_mini_boss_spawned
+            and not self.endless_final_boss_spawned
+            and self.score >= ENDLESS_FINAL_BOSS_SCORE
+        ):
+            self.endless_final_boss_spawned = True
+            self._spawn_boss("final")
+
+    def _should_spawn_regular_enemies(self):
+        if self.game_mode == GAME_MODE_PROGRESS:
+            return self.progress_stage == "regular"
+        return self.boss is None or not self.boss.alive
 
     def _attach_pending_attack_speed_powerup(self):
         if not self.attack_speed_powerup_pending or self.attack_speed_powerup is not None:
@@ -539,7 +570,7 @@ class Game:
         movement = int(keys[pygame.K_d]) - int(keys[pygame.K_a])
         self.player.update(dt, movement)
 
-        if self.game_mode == GAME_MODE_ENDLESS or self.progress_stage == "regular":
+        if self._should_spawn_regular_enemies():
             self.spawn_timer -= dt
             if self.spawn_timer <= 0:
                 self._spawn_enemy_group()
