@@ -16,7 +16,15 @@ DIFFICULTY_RULES = {
 class Game:
     def __init__(self):
         pygame.init()
+        pygame.mixer.init()
         pygame.display.set_caption("Rene: Basketball Brawler")
+        attack_sound_path = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "assets",
+            "sounds",
+            "huss_single.wav",
+        )
+        self.attack_sound = pygame.mixer.Sound(attack_sound_path)
         self.data_directory = os.path.join(
             os.path.expanduser("~"),
             ".rene_basketball_brawler",
@@ -152,6 +160,7 @@ class Game:
         if not attack_result:
             return
 
+        self.attack_sound.play()
         attack_type, target = attack_result
         if attack_type == "melee":
             for enemy in target:
