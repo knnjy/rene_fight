@@ -1,0 +1,340 @@
+import math
+import os
+import pygame
+from .settings import *
+
+
+class Basketball:
+    ANIMATION_ROOT = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)),
+        "assets",
+        "mob",
+        "rene",
+    )
+    _frames = None
+
+    def __init__(self, x, y, target, direction):
+        self.x = float(x)
+        self.y = float(y)
+        self.target = target
+        self.direction = direction
+        self.speed = 560
+        self.rect = pygame.Rect(0, 0, 32, 32)
+        self.rect.center = (round(self.x), round(self.y))
+        self.animation_time = 0.0
+        self.impacting = False
+        self.impact_timer = 0.0
+        self.alive = True
+        self._load_frames()
+
+    @classmethod
+    def _load_frames(cls):
+        if cls._frames is not None:
+            return
+
+        cls._frames = []
+        for index in range(1, 7):
+            path = os.path.join(cls.ANIMATION_ROOT, f"ball_{index:02d}.png")
+            image = pygame.image.load(path).convert_alpha()
+            cls._frames.append(pygame.transform.scale2x(image))
+
+    def update(self, dt):
+        if self.impacting:
+            self.impact_timer = max(0.0, self.impact_timer - dt)
+            if self.impact_timer == 0.0:
+                self.alive = False
+            return False
+
+        if not self.target.alive:
+            self.alive = False
+            return False
+
+        self.animation_time += dt
+        target_x, target_y = self.target.rect.center
+        dx = target_x - self.x
+        dy = target_y - self.y
+        distance = math.hypot(dx, dy)
+        travel_distance = self.speed * dt
+        if distance <= travel_distance or self.rect.colliderect(self.target.rect):
+            self.x = float(target_x)
+            self.y = float(target_y)
+            self.rect.center = (target_x, target_y)
+            self.target.hit()
+            self.impacting = True
+            self.impact_timer = 0.18
+            return not self.target.alive
+
+        self.x += dx / distance * travel_distance
+        self.y += dy / distance * travel_distance
+        self.rect.center = (round(self.x), round(self.y))
+        return False
+
+    def draw(self, surface):
+        if self.impacting:
+            image = self._frames[-1]
+        else:
+            frame_count = len(self._frames) - 1
+            frame_index = int(self.animation_time * 16) % frame_count
+            image = self._frames[frame_index]
+        image = pygame.transform.flip(image, self.direction < 0, False)
+        surface.blit(image, image.get_rect(center=self.rect.center))
+
+
+class Enemy:
+    WIDTH = 64
+    HEIGHT = 76
+    ANIMATION_ROOT = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)),
+        "assets",
+        "mob",
+        "pacquiao",
+    )
+    _idle_frames = None
+    _punch_frames = None
+
+    def __init__(self, x, ground_y):
+        self.rect = pygame.Rect(x, ground_y - self.HEIGHT, self.WIDTH, self.HEIGHT)
+        self.hp = 2
+        self.speed = 95
+        self.damage = 8
+        self.attack_timer = 0.0
+        self.flash_timer = 0.0
+        self.alive = True
+        self.animation_time = 0.0
+        self.animation_state_time = 0.0
+        self.animation_state = "idle"
+        self.animation_timer = 0.0
+        self._load_animations()
+
+    @classmethod
+    def _load_animations(cls):
+        if cls._idle_frames is not None:
+            return
+
+        def load_frames(prefix, start, count):
+            frames = []
+            for index in range(1, count + 1):
+                filename = f"{start + index - 1:02d}_{prefix}_{index:02d}.png"
+                path = os.path.join(cls.ANIMATION_ROOT, filename)
+                image = pygame.image.load(path).convert_alpha()
+                frames.append(pygame.transform.scale2x(image))
+            return frames
+
+        cls._idle_frames = load_frames("guard", 1, 7)
+        cls._punch_frames = load_frames("punch", 8, 8)
+
+    def update(self, dt, player, damage_player):
+        self.flash_timer = max(0, self.flash_timer - dt)
+        self.animation_time += dt
+        self.animation_state_time += dt
+        self.animation_timer = max(0.0, self.animation_timer - dt)
+        if self.animation_timer == 0.0:
+            if self.animation_state != "idle":
+                self.animation_state_time = 0.0
+            self.animation_state = "idle"
+        distance = self.rect.left - player.rect.right
+
+        if distance > 7:
+            self.rect.x -= int(self.speed * dt)
+        else:
+            self.attack_timer -= dt
+            if self.attack_timer <= 0:
+                damage_player(self.damage)
+                self.attack_timer = 1.15
+                self.animation_state = "punch"
+                self.animation_timer = 0.80
+                self.animation_state_time = 0.0
+
+    def hit(self):
+        self.hp -= 1
+        self.flash_timer = 0.18
+        if self.hp <= 0:
+            self.alive = False
+
+    def draw(self, surface):
+        if self.animation_state == "punch":
+            frames = self._punch_frames
+            fps = 10
+            frame_time = self.animation_state_time
+        else:
+            frames = self._idle_frames
+            fps = 8
+            frame_time = self.animation_time
+
+        frame_index = int(frame_time * fps) % len(frames)
+        image = pygame.transform.flip(frames[frame_index], True, False)
+        if self.flash_timer > 0:
+            image = image.copy()
+            image.fill((255, 40, 40), special_flags=pygame.BLEND_RGB_MULT)
+        surface.blit(image, image.get_rect(midbottom=(self.rect.centerx, self.rect.bottom)))
+
+        # Two-hit health pips
+        for i in range(2):
+            c = YELLOW if i < self.hp else (75, 75, 75)
+            pygame.draw.circle(surface, c, (self.rect.centerx - 7 + i * 14, self.rect.y - 9), 4)
+
+
+class Player:
+    WIDTH = 46
+    HEIGHT = 76
+    MELEE_RANGE = 105
+    MOVE_SPEED = 240
+    ANIMATION_ROOT = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)),
+        "assets",
+        "mob",
+        "rene",
+    )
+    _animations = None
+
+    def __init__(self, ground_y):
+        self.rect = pygame.Rect(145, ground_y - self.HEIGHT, self.WIDTH, self.HEIGHT)
+        self.x = float(self.rect.x)
+        self.health = 100
+        self.attack_cooldown = 0.0
+        self.walk_phase = 0.0
+        self.invulnerable = 0.0
+        self.alive = True
+        self.animation_time = 0.0
+        self.animation_state_time = 0.0
+        self.animation_state = "idle"
+        self.animation_timer = 0.0
+        self.attack_direction = 1
+        self._load_animations()
+
+    @classmethod
+    def _load_animations(cls):
+        if cls._animations is not None:
+            return
+
+        def load_group(prefix, count, normalize_size=False):
+            frames = []
+            for index in range(1, count + 1):
+                filename = f"rene_{prefix}_{index:02d}.png"
+                path = os.path.join(cls.ANIMATION_ROOT, filename)
+                image = pygame.image.load(path).convert_alpha()
+                if normalize_size:
+                    bounds = image.get_bounding_rect()
+                    target_height = 60
+                    target_width = round(bounds.width * target_height / bounds.height)
+                    character = pygame.transform.smoothscale(
+                        image.subsurface(bounds),
+                        (target_width, target_height),
+                    )
+                    normalized = pygame.Surface(image.get_size(), pygame.SRCALPHA)
+                    normalized.blit(
+                        character,
+                        ((image.get_width() - target_width) // 2, 62 - target_height),
+                    )
+                    image = normalized
+                frames.append(pygame.transform.scale2x(image))
+            return frames
+
+        cls._animations = {
+            "idle": load_group("idle", 3),
+            "walk": load_group("walk", 4),
+            "run": load_group("run", 6),
+            "ranged_attack": load_group("basic_attack_1", 8, normalize_size=True),
+            "melee_attack": load_group("basic_attack_2", 4),
+            "knockback": load_group("knockback", 3),
+            "death": load_group("death", 6),
+        }
+
+    def update(self, dt, movement=0):
+        if self.alive and movement:
+            self.x = min(
+                max(self.x + movement * self.MOVE_SPEED * dt, 0),
+                WIDTH - self.rect.width,
+            )
+            self.rect.x = round(self.x)
+
+        self.walk_phase += dt * 9
+        self.attack_cooldown = max(0, self.attack_cooldown - dt)
+        self.invulnerable = max(0, self.invulnerable - dt)
+        self.animation_time += dt
+        self.animation_state_time += dt
+        self.animation_timer = max(0.0, self.animation_timer - dt)
+        if self.animation_timer == 0.0 and self.animation_state != "death":
+            movement_state = "run" if movement else "walk"
+            if self.animation_state != movement_state:
+                self.animation_state = movement_state
+                self.animation_state_time = 0.0
+
+    def attack(self, enemies):
+        if self.attack_cooldown > 0 or not self.alive:
+            return None
+
+        alive_enemies = [enemy for enemy in enemies if enemy.alive]
+        nearby = [
+            enemy for enemy in alive_enemies
+            if abs(enemy.rect.centerx - self.rect.centerx) <= self.MELEE_RANGE
+            and abs(enemy.rect.centery - self.rect.centery) <= 70
+        ]
+        if nearby:
+            target = min(
+                nearby,
+                key=lambda enemy: abs(enemy.rect.centerx - self.rect.centerx),
+            )
+            self.attack_cooldown = 0.38
+            self.animation_state = "melee_attack"
+            self.animation_timer = 0.42
+            self.animation_state_time = 0.0
+            self.attack_direction = 1 if target.rect.centerx >= self.rect.centerx else -1
+
+            for enemy in nearby:
+                enemy.hit()
+            return "melee", nearby
+
+        if not alive_enemies:
+            return None
+
+        target = min(
+            alive_enemies,
+            key=lambda enemy: abs(enemy.rect.centerx - self.rect.centerx),
+        )
+        self.attack_cooldown = 0.72
+        self.animation_state = "ranged_attack"
+        self.animation_timer = 0.72
+        self.animation_state_time = 0.0
+        self.attack_direction = 1 if target.rect.centerx >= self.rect.centerx else -1
+        return "ranged", target
+
+    def take_damage(self, amount):
+        if self.invulnerable > 0 or not self.alive:
+            return
+        self.health = max(0, self.health - amount)
+        self.invulnerable = 0.55
+        self.animation_state = "knockback"
+        self.animation_timer = 0.28
+        self.animation_state_time = 0.0
+        if self.health <= 0:
+            self.alive = False
+            self.animation_state = "death"
+            self.animation_timer = 0.70
+
+    def draw(self, surface):
+        if self.invulnerable > 0 and int(self.invulnerable * 18) % 2 == 0:
+            return
+
+        fps_by_state = {
+            "idle": 7,
+            "walk": 8,
+            "run": 10,
+            "melee_attack": 10,
+            "ranged_attack": 12,
+            "knockback": 9,
+            "death": 8,
+        }
+        frames = self._animations[self.animation_state]
+        fps = fps_by_state[self.animation_state]
+        frame_time = self.animation_state_time
+        frame_index = int(frame_time * fps)
+        if self.animation_state in ("melee_attack", "ranged_attack", "death", "knockback"):
+            frame_index = min(frame_index, len(frames) - 1)
+        else:
+            frame_index %= len(frames)
+
+        image = frames[frame_index]
+        if self.animation_state in ("melee_attack", "ranged_attack") and self.attack_direction < 0:
+            image = pygame.transform.flip(image, True, False)
+        surface.blit(image, image.get_rect(midbottom=(self.rect.centerx, self.rect.bottom)))
