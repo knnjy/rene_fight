@@ -6,6 +6,8 @@
 2. Select **ENDLESS MODE** or **PROGRESS MODE**. On this screen, press `1` for Endless or `2` for Progress.
 3. Rene starts with 100 health. The run ends when his health reaches zero, unless Progress mode is completed first.
 
+The background theme starts when opening New Game, loops into gameplay, and stops when returning to the main menu.
+
 Press `R` after a run ends to restart in the same mode. Return to the main menu with `ESC`.
 
 ## Game modes

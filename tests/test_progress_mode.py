@@ -503,6 +503,43 @@ class ProgressModeTests(unittest.TestCase):
 
         game.start_new_game.assert_called_once_with(GAME_MODE_PROGRESS)
 
+    def test_starting_either_mode_loops_background_music(self):
+        for mode in (GAME_MODE_ENDLESS, GAME_MODE_PROGRESS):
+            with self.subTest(mode=mode):
+                game = Game.__new__(Game)
+                game.game_mode = GAME_MODE_ENDLESS
+                game.reset = Mock()
+
+                with patch(
+                    "rene_game.game.pygame.mixer.music.get_busy",
+                    return_value=False,
+                ):
+                    with patch("rene_game.game.pygame.mixer.music.play") as play_music:
+                        game.start_new_game(mode)
+
+                self.assertEqual(game.scene, "playing")
+                game.reset.assert_called_once_with()
+                play_music.assert_called_once_with(-1)
+
+    def test_new_game_menu_selection_starts_background_music(self):
+        game = Game.__new__(Game)
+        game.scene = "menu"
+        game.main_menu_buttons = {
+            "new_game": pygame.Rect(10, 10, 100, 50),
+        }
+        game._start_background_music = Mock()
+        click_new_game = pygame.event.Event(
+            pygame.MOUSEBUTTONDOWN,
+            button=1,
+            pos=(20, 20),
+        )
+
+        with patch("rene_game.game.pygame.event.get", return_value=[click_new_game]):
+            self.assertTrue(game.handle_events())
+
+        self.assertEqual(game.scene, "mode_select")
+        game._start_background_music.assert_called_once_with()
+
     def test_hud_progress_label_uses_progress_mode_stage(self):
         class RecordingFont:
             def __init__(self):

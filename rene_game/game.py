@@ -99,6 +99,13 @@ class Game:
         pygame.init()
         pygame.mixer.init()
         pygame.display.set_caption("Rene: Basketball Brawler")
+        background_music_path = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "assets",
+            "sounds",
+            "Patty_no_Theme.wav",
+        )
+        pygame.mixer.music.load(background_music_path)
         attack_sound_path = os.path.join(
             os.path.dirname(os.path.dirname(__file__)),
             "assets",
@@ -243,6 +250,11 @@ class Game:
             self.game_mode = mode
         self.reset()
         self.scene = "playing"
+        self._start_background_music()
+
+    def _start_background_music(self):
+        if not pygame.mixer.music.get_busy():
+            pygame.mixer.music.play(-1)
 
     def spawn_enemy(self, x=WIDTH + 20):
         enemy_type = random.choice((Enemy, SchoolboyEnemy))
@@ -491,6 +503,7 @@ class Game:
                         return False
                     if event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_1):
                         self.scene = "mode_select"
+                        self._start_background_music()
                     elif event.key == pygame.K_2:
                         self.scene = "leaderboard"
                     elif event.key == pygame.K_3:
@@ -500,6 +513,7 @@ class Game:
                         if rect.collidepoint(event.pos):
                             if action == "new_game":
                                 self.scene = "mode_select"
+                                self._start_background_music()
                             else:
                                 self.scene = action
                             break
@@ -507,6 +521,7 @@ class Game:
                 if event.type == pygame.KEYDOWN:
                     if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
                         self.scene = "menu"
+                        pygame.mixer.music.stop()
                     elif event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_1):
                         self.start_new_game(GAME_MODE_ENDLESS)
                     elif event.key == pygame.K_2:
@@ -518,6 +533,7 @@ class Game:
                         self.start_new_game(GAME_MODE_PROGRESS)
                     elif self.back_button_rect.collidepoint(event.pos):
                         self.scene = "menu"
+                        pygame.mixer.music.stop()
             elif self.scene == "leaderboard":
                 if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
                     self.scene = "menu"
@@ -547,6 +563,7 @@ class Game:
                 if event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_ESCAPE:
                         self.scene = "menu"
+                        pygame.mixer.music.stop()
                     elif event.key == pygame.K_SPACE and not self.game_over:
                         self.attack()
                     elif event.key == pygame.K_r and self.game_over:
@@ -555,6 +572,7 @@ class Game:
                     if self.game_over:
                         if self.game_over_menu_rect.collidepoint(event.pos):
                             self.scene = "menu"
+                            pygame.mixer.music.stop()
                     elif self.attack_button_rect.collidepoint(event.pos):
                         self.attack()
         return True

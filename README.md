@@ -10,6 +10,7 @@ See [GAMEPLAY.md](GAMEPLAY.md) for the complete game flow, mode rules, combat me
 - Top-10 scores and difficulty/fullscreen preferences are saved locally.
 - The environment scrolls automatically while Rene walks.
 - The scrolling scene uses `assets/background/background_1.png`.
+- `assets/sounds/Patty_no_Theme.wav` starts when opening New Game, continues into gameplay, and stops when returning to the main menu.
 - Hold **A** to run backward or **D** to run forward.
 - Enemies spawn from the right, move toward Rene, and attack at close range.
 - Attack with **SPACE** or the on-screen **ATTACK** button. Rene uses basic attack 2 against nearby enemies and basic attack 1 to throw a basketball at distant enemies.
