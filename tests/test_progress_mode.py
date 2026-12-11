@@ -9,6 +9,7 @@ from rene_game.entities import (
     LeBronMiniBoss,
     Player,
     SchoolboyEnemy,
+    WaterMonarchFinalBoss,
 )
 from rene_game.game import GAME_MODE_ENDLESS, GAME_MODE_PROGRESS, Game
 
@@ -445,10 +446,10 @@ class ProgressModeTests(unittest.TestCase):
         self.assertEqual(game.boss.max_hp, 10)
 
         game.enemies.clear()
-        with patch.object(Boss, "_load_animations"):
+        with patch.object(WaterMonarchFinalBoss, "_load_animations"):
             game._spawn_boss("final")
 
-        self.assertIs(type(game.boss), Boss)
+        self.assertIsInstance(game.boss, WaterMonarchFinalBoss)
         self.assertEqual(game.boss.boss_type, "final")
         self.assertEqual(game.boss.max_hp, 20)
 

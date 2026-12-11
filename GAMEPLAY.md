@@ -28,7 +28,7 @@ Reaching 10 regular-enemy kills stops new regular groups from spawning and bring
 
 The top-center bar represents these three stages: regular-enemy kills fill the first third, mini-boss health fills the second third as it is depleted, and final-boss health fills the last third. The bar is full when the final boss is defeated.
 
-Regular enemies use either the Pacquiao or schoolboy sprite set, selected randomly; both share the same health, movement, and attack rules. The mini-boss uses LeBron's walk and attack sprites; the final boss uses the enlarged Pacquiao sprite as a placeholder. Both retain regular enemy movement and attack behavior. The mini-boss has 10 HP and the final boss has 20 HP. Boss speed and damage follow the selected difficulty.
+Regular enemies use either the Pacquiao or schoolboy sprite set, selected randomly; both share the same health, movement, and attack rules. The mini-boss uses LeBron's walk and attack sprites, and the final boss uses its left/right walk and melee-attack animations. Both retain regular enemy movement and attack behavior. The mini-boss has 10 HP and the final boss has 20 HP. Boss speed and damage follow the selected difficulty.
 
 ## Combat and health
 

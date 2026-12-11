@@ -84,6 +84,7 @@ class Enemy:
     WIDTH = 64
     HEIGHT = 76
     SPRITE_SCALE = 1.0
+    FLIP_HORIZONTALLY = True
     ANIMATION_PREFIX = "pacquiao"
     ANIMATION_ROOT = os.path.join(
         os.path.dirname(os.path.dirname(__file__)),
@@ -158,7 +159,11 @@ class Enemy:
         frames, fps, frame_time = self._draw_animation()
 
         frame_index = int(frame_time * fps) % len(frames)
-        image = pygame.transform.flip(frames[frame_index], True, False)
+        image = pygame.transform.flip(
+            frames[frame_index],
+            self.FLIP_HORIZONTALLY,
+            False,
+        )
         if self.SPRITE_SCALE != 1.0:
             image = pygame.transform.scale(
                 image,
@@ -303,6 +308,67 @@ class LeBronMiniBoss(Boss):
         if self.is_walking:
             return self._walk_frames, 6, self.animation_time
         return self._idle_frames, 8, self.animation_time
+
+
+class WaterMonarchFinalBoss(Boss):
+    ANIMATION_ROOT = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)),
+        "assets",
+        "mob",
+        "boss",
+        "finalboss",
+    )
+    FLIP_HORIZONTALLY = False
+    _idle_frames = None
+    _walk_left_frames = None
+    _walk_right_frames = None
+    _attack_frames = None
+
+    def __init__(self, x, ground_y, boss_type, max_hp):
+        self.is_walking = False
+        self.facing_direction = -1
+        super().__init__(x, ground_y, boss_type, max_hp)
+
+    @classmethod
+    def _load_animations(cls):
+        if cls._idle_frames is not None:
+            return
+
+        def load_frames(animation, count):
+            frames = []
+            for index in range(1, count + 1):
+                filename = os.path.join(
+                    cls.ANIMATION_ROOT,
+                    animation,
+                    f"frame_{index:02d}.png",
+                )
+                image = pygame.image.load(filename).convert_alpha()
+                frames.append(pygame.transform.scale2x(image))
+            return frames
+
+        cls._walk_left_frames = load_frames("walk_left", 6)
+        cls._walk_right_frames = load_frames("walk_right", 6)
+        cls._idle_frames = cls._walk_left_frames[:1]
+        cls._attack_frames = load_frames("melee_attack", 3)
+
+    def update(self, dt, player, damage_player):
+        self.is_walking = self.rect.left - player.rect.right > 7
+        self.facing_direction = (
+            -1 if self.rect.centerx > player.rect.centerx else 1
+        )
+        super().update(dt, player, damage_player)
+
+    def _draw_animation(self):
+        if self.animation_state == "punch":
+            return self._attack_frames, 10, self.animation_state_time
+        walk_frames = (
+            self._walk_left_frames
+            if self.facing_direction < 0
+            else self._walk_right_frames
+        )
+        if self.is_walking:
+            return walk_frames, 6, self.animation_time
+        return walk_frames[:1], 8, self.animation_time
 
 
 class Player:

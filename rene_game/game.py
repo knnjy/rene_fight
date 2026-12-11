@@ -3,7 +3,15 @@ import os
 import random
 import pygame
 from .settings import *
-from .entities import Player, Enemy, SchoolboyEnemy, Boss, LeBronMiniBoss, Basketball
+from .entities import (
+    Player,
+    Enemy,
+    SchoolboyEnemy,
+    Boss,
+    LeBronMiniBoss,
+    WaterMonarchFinalBoss,
+    Basketball,
+)
 
 
 DIFFICULTY_RULES = {
@@ -282,7 +290,11 @@ class Game:
                 if enemy.alive
             ]
         )
-        boss_class = LeBronMiniBoss if boss_type == "mini" else Boss
+        boss_class = (
+            LeBronMiniBoss
+            if boss_type == "mini"
+            else WaterMonarchFinalBoss
+        )
         boss = boss_class(spawn_x, GROUND_Y, boss_type, max_hp)
         rules = DIFFICULTY_RULES[self.difficulty]
         boss.speed = rules["enemy_speed"]
