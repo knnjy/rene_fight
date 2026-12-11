@@ -84,6 +84,7 @@ class Enemy:
     WIDTH = 64
     HEIGHT = 76
     SPRITE_SCALE = 1.0
+    ANIMATION_PREFIX = "pacquiao"
     ANIMATION_ROOT = os.path.join(
         os.path.dirname(os.path.dirname(__file__)),
         "assets",
@@ -91,7 +92,7 @@ class Enemy:
         "pacquiao",
     )
     _idle_frames = None
-    _punch_frames = None
+    _attack_frames = None
 
     def __init__(self, x, ground_y):
         self.rect = pygame.Rect(x, ground_y - self.HEIGHT, self.WIDTH, self.HEIGHT)
@@ -113,17 +114,17 @@ class Enemy:
         if cls._idle_frames is not None:
             return
 
-        def load_frames(prefix, start, count):
+        def load_frames(state, count):
             frames = []
             for index in range(1, count + 1):
-                filename = f"{start + index - 1:02d}_{prefix}_{index:02d}.png"
+                filename = f"{cls.ANIMATION_PREFIX}_{state}_{index:02d}.png"
                 path = os.path.join(cls.ANIMATION_ROOT, filename)
                 image = pygame.image.load(path).convert_alpha()
                 frames.append(pygame.transform.scale2x(image))
             return frames
 
-        cls._idle_frames = load_frames("guard", 1, 7)
-        cls._punch_frames = load_frames("punch", 8, 8)
+        cls._idle_frames = load_frames("idle", 6)
+        cls._attack_frames = load_frames("attack", 8)
 
     def update(self, dt, player, damage_player):
         self.flash_timer = max(0, self.flash_timer - dt)
@@ -154,14 +155,7 @@ class Enemy:
             self.alive = False
 
     def draw(self, surface):
-        if self.animation_state == "punch":
-            frames = self._punch_frames
-            fps = 10
-            frame_time = self.animation_state_time
-        else:
-            frames = self._idle_frames
-            fps = 8
-            frame_time = self.animation_time
+        frames, fps, frame_time = self._draw_animation()
 
         frame_index = int(frame_time * fps) % len(frames)
         image = pygame.transform.flip(frames[frame_index], True, False)
@@ -201,6 +195,57 @@ class Enemy:
                 c = YELLOW if i < self.hp else (75, 75, 75)
                 pygame.draw.circle(surface, c, (self.rect.centerx - 7 + i * 14, self.rect.y - 9), 4)
 
+    def _draw_animation(self):
+        if self.animation_state == "punch":
+            return self._attack_frames, 10, self.animation_state_time
+        return self._idle_frames, 8, self.animation_time
+
+
+class SchoolboyEnemy(Enemy):
+    ANIMATION_PREFIX = "schoolboy"
+    ANIMATION_ROOT = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)),
+        "assets",
+        "mob",
+        "student boy",
+    )
+    _idle_frames = None
+    _walk_frames = None
+    _attack_frames = None
+
+    def __init__(self, x, ground_y):
+        self.is_walking = False
+        super().__init__(x, ground_y)
+
+    @classmethod
+    def _load_animations(cls):
+        if cls._idle_frames is not None:
+            return
+
+        def load_frames(state, count):
+            frames = []
+            for index in range(1, count + 1):
+                filename = f"{cls.ANIMATION_PREFIX}_{state}_{index:02d}.png"
+                path = os.path.join(cls.ANIMATION_ROOT, filename)
+                image = pygame.image.load(path).convert_alpha()
+                frames.append(pygame.transform.scale2x(image))
+            return frames
+
+        cls._idle_frames = load_frames("idle", 4)
+        cls._walk_frames = load_frames("walk", 6)
+        cls._attack_frames = load_frames("attack", 3)
+
+    def update(self, dt, player, damage_player):
+        self.is_walking = self.rect.left - player.rect.right > 7
+        super().update(dt, player, damage_player)
+
+    def _draw_animation(self):
+        if self.animation_state == "punch":
+            return self._attack_frames, 10, self.animation_state_time
+        if self.is_walking:
+            return self._walk_frames, 6, self.animation_time
+        return self._idle_frames, 8, self.animation_time
+
 
 class Boss(Enemy):
     WIDTH = 96
@@ -212,6 +257,52 @@ class Boss(Enemy):
         self.boss_type = boss_type
         self.max_hp = max_hp
         self.hp = max_hp
+
+
+class LeBronMiniBoss(Boss):
+    ANIMATION_ROOT = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)),
+        "assets",
+        "mob",
+        "boss",
+        "lebron",
+    )
+    _idle_frames = None
+    _walk_frames = None
+    _attack_frames = None
+
+    def __init__(self, x, ground_y, boss_type, max_hp):
+        self.is_walking = False
+        super().__init__(x, ground_y, boss_type, max_hp)
+
+    @classmethod
+    def _load_animations(cls):
+        if cls._idle_frames is not None:
+            return
+
+        def load_frames(state, count):
+            frames = []
+            for index in range(1, count + 1):
+                filename = f"{state}_{index:02d}.png"
+                path = os.path.join(cls.ANIMATION_ROOT, filename)
+                image = pygame.image.load(path).convert_alpha()
+                frames.append(pygame.transform.scale2x(image))
+            return frames
+
+        cls._walk_frames = load_frames("walk", 5)
+        cls._idle_frames = cls._walk_frames[:1]
+        cls._attack_frames = load_frames("attack", 5)
+
+    def update(self, dt, player, damage_player):
+        self.is_walking = self.rect.left - player.rect.right > 7
+        super().update(dt, player, damage_player)
+
+    def _draw_animation(self):
+        if self.animation_state == "punch":
+            return self._attack_frames, 10, self.animation_state_time
+        if self.is_walking:
+            return self._walk_frames, 6, self.animation_time
+        return self._idle_frames, 8, self.animation_time
 
 
 class Player:

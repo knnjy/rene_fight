@@ -28,7 +28,7 @@ Reaching 10 regular-enemy kills stops new regular groups from spawning and bring
 
 The top-center bar represents these three stages: regular-enemy kills fill the first third, mini-boss health fills the second third as it is depleted, and final-boss health fills the last third. The bar is full when the final boss is defeated.
 
-Both bosses currently use the enlarged Pacquiao sprite and the regular enemy movement and attack behavior as a visual/gameplay placeholder. The mini-boss has 10 HP and the final boss has 20 HP. Boss speed and damage follow the selected difficulty.
+Regular enemies use either the Pacquiao or schoolboy sprite set, selected randomly; both share the same health, movement, and attack rules. The mini-boss uses LeBron's walk and attack sprites; the final boss uses the enlarged Pacquiao sprite as a placeholder. Both retain regular enemy movement and attack behavior. The mini-boss has 10 HP and the final boss has 20 HP. Boss speed and damage follow the selected difficulty.
 
 ## Combat and health
 
@@ -46,6 +46,11 @@ Both bosses currently use the enlarged Pacquiao sprite and the regular enemy mov
 - It attaches above the nearest living enemy and follows that enemy.
 - When its carrier is defeated, the icon drops to the ground and moves horizontally toward Rene at 180 pixels per second. Touch the dropped icon to collect it.
 - The attack-speed boost remains active until the run ends. The HUD shows **2X ATTACK SPEED** while active.
+
+## Heart health power-up
+
+- Each regular enemy spawn has a 10% chance to carry a heart.
+- When its carrier is defeated, the heart drops and moves toward Rene. Touch it to restore 20 health, up to the 100-health maximum.
 
 ## Enemy waves and difficulty
 

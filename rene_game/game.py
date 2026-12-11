@@ -3,7 +3,7 @@ import os
 import random
 import pygame
 from .settings import *
-from .entities import Player, Enemy, Boss, Basketball
+from .entities import Player, Enemy, SchoolboyEnemy, Boss, LeBronMiniBoss, Basketball
 
 
 DIFFICULTY_RULES = {
@@ -22,6 +22,10 @@ ENEMY_SPAWN_GAP = 12
 ATTACK_SPEED_POWERUP_KILL_THRESHOLD = 10
 DOUBLE_ATTACK_SPEED = 2.0
 ATTACK_SPEED_POWERUP_MOVE_SPEED = 180.0
+HEALTH_POWERUP_SPAWN_CHANCE = 0.1
+HEALTH_POWERUP_HEAL_AMOUNT = 20
+CARRIED_ITEM_GAP = 24
+CARRIED_ITEM_SPACING = 12
 GAME_MODE_ENDLESS = "endless"
 GAME_MODE_PROGRESS = "progress"
 PROGRESS_REGULAR_KILLS = 10
@@ -30,17 +34,31 @@ FINAL_BOSS_HP = 20
 PROGRESS_SEGMENTS = 3
 
 
-class AttackSpeedPowerUp:
-    def __init__(self, image, carrier):
-        self.image = image
+class EnemyCarriedItem:
+    def __init__(self, images, carrier):
+        self.images = tuple(images)
         self.carrier = carrier
-        self.rect = image.get_rect()
+        self.rect = self.images[0].get_rect()
+        self.animation_time = 0.0
+        self.slot_index = 0
+        self.slot_count = 1
+        self._follow_carrier()
+
+    def set_carrier_slot(self, index, count):
+        self.slot_index = index
+        self.slot_count = count
         self._follow_carrier()
 
     def _follow_carrier(self):
-        self.rect.midbottom = (self.carrier.rect.centerx, self.carrier.rect.top - 4)
+        spacing = self.rect.width + CARRIED_ITEM_SPACING
+        offset = round((self.slot_index - (self.slot_count - 1) / 2) * spacing)
+        self.rect.midbottom = (
+            self.carrier.rect.centerx + offset,
+            self.carrier.rect.top - CARRIED_ITEM_GAP,
+        )
 
     def update(self, player, dt):
+        self.animation_time += dt
         if self.carrier is not None:
             carrier = self.carrier
             if carrier.alive and carrier.rect.right > -20:
@@ -48,7 +66,7 @@ class AttackSpeedPowerUp:
                 return
 
             drop_x = min(
-                max(carrier.rect.centerx, self.rect.width // 2),
+                max(self.rect.centerx, self.rect.width // 2),
                 WIDTH - self.rect.width // 2,
             )
             self.rect.midbottom = (drop_x, GROUND_Y)
@@ -61,7 +79,9 @@ class AttackSpeedPowerUp:
         self.rect.bottom = GROUND_Y
 
     def draw(self, surface):
-        surface.blit(self.image, self.rect)
+        frame_index = int(self.animation_time * 8) % len(self.images)
+        image = self.images[frame_index]
+        surface.blit(image, image.get_rect(center=self.rect.center))
 
 
 class Game:
@@ -92,6 +112,17 @@ class Game:
             "icon_2x_64.png",
         )
         self.attack_speed_powerup_image = pygame.image.load(powerup_path).convert_alpha()
+        items_root = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "assets",
+            "items",
+        )
+        self.health_powerup_images = []
+        for index in range(1, 5):
+            heart_path = os.path.join(items_root, f"heart_{index:02d}.png")
+            self.health_powerup_images.append(
+                pygame.image.load(heart_path).convert_alpha()
+            )
         background_path = os.path.join(
             os.path.dirname(os.path.dirname(__file__)),
             "assets",
@@ -190,6 +221,7 @@ class Game:
         self.boss = None
         self.attack_speed_powerup = None
         self.attack_speed_powerup_pending = False
+        self.health_powerups = []
         self.game_over = False
         self.won = False
         self.world_offset = 0
@@ -201,11 +233,17 @@ class Game:
         self.scene = "playing"
 
     def spawn_enemy(self, x=WIDTH + 20):
-        enemy = Enemy(x, GROUND_Y)
+        enemy_type = random.choice((Enemy, SchoolboyEnemy))
+        enemy = enemy_type(x, GROUND_Y)
         rules = DIFFICULTY_RULES[self.difficulty]
         enemy.speed = rules["enemy_speed"]
         enemy.damage = rules["enemy_damage"]
         self.enemies.append(enemy)
+        if random.random() < HEALTH_POWERUP_SPAWN_CHANCE:
+            self.health_powerups.append(
+                EnemyCarriedItem(self.health_powerup_images, enemy)
+            )
+            self._layout_carried_items(enemy)
 
     def _spawn_interval(self):
         progress_steps = int(self.elapsed // SPAWN_PROGRESS_SECONDS)
@@ -244,7 +282,8 @@ class Game:
                 if enemy.alive
             ]
         )
-        boss = Boss(spawn_x, GROUND_Y, boss_type, max_hp)
+        boss_class = LeBronMiniBoss if boss_type == "mini" else Boss
+        boss = boss_class(spawn_x, GROUND_Y, boss_type, max_hp)
         rules = DIFFICULTY_RULES[self.difficulty]
         boss.speed = rules["enemy_speed"]
         boss.damage = rules["enemy_damage"]
@@ -292,11 +331,44 @@ class Game:
             living_enemies,
             key=lambda enemy: abs(enemy.rect.centerx - self.player.rect.centerx),
         )
-        self.attack_speed_powerup = AttackSpeedPowerUp(
-            self.attack_speed_powerup_image,
+        self.attack_speed_powerup = EnemyCarriedItem(
+            (self.attack_speed_powerup_image,),
             carrier,
         )
         self.attack_speed_powerup_pending = False
+        self._layout_carried_items(carrier)
+
+    def _layout_carried_items(self, carrier):
+        carried_items = []
+        if (
+            self.attack_speed_powerup is not None
+            and self.attack_speed_powerup.carrier is carrier
+        ):
+            carried_items.append(self.attack_speed_powerup)
+        carried_items.extend(
+            powerup
+            for powerup in self.health_powerups
+            if powerup.carrier is carrier
+        )
+        for index, item in enumerate(carried_items):
+            item.set_carrier_slot(index, len(carried_items))
+
+    def _update_health_powerups(self, dt):
+        remaining_powerups = []
+        for powerup in self.health_powerups:
+            powerup.update(self.player, dt)
+            if (
+                powerup.carrier is None
+                and self.player.alive
+                and powerup.rect.colliderect(self.player.rect)
+            ):
+                self.player.health = min(
+                    100,
+                    self.player.health + HEALTH_POWERUP_HEAL_AMOUNT,
+                )
+            else:
+                remaining_powerups.append(powerup)
+        self.health_powerups = remaining_powerups
 
     def _update_attack_speed_powerup(self, dt):
         if self.attack_speed_powerup is None:
@@ -470,6 +542,7 @@ class Game:
                 self._register_enemy_kill(ball.target)
         self.balls = [ball for ball in self.balls if ball.alive]
         self._update_attack_speed_powerup(dt)
+        self._update_health_powerups(dt)
 
         self.enemies = [e for e in self.enemies if e.alive and e.rect.right > -20]
         if not self.game_over and not self.player.alive:
@@ -622,6 +695,8 @@ class Game:
         self.player.draw(self.screen)
         if self.attack_speed_powerup is not None:
             self.attack_speed_powerup.draw(self.screen)
+        for powerup in self.health_powerups:
+            powerup.draw(self.screen)
         self.draw_ui()
 
         if self.game_over:

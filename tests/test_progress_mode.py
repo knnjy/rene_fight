@@ -2,7 +2,14 @@ import unittest
 from unittest.mock import Mock, patch
 
 import pygame
-from rene_game.entities import Basketball, Boss, Enemy, Player
+from rene_game.entities import (
+    Basketball,
+    Boss,
+    Enemy,
+    LeBronMiniBoss,
+    Player,
+    SchoolboyEnemy,
+)
 from rene_game.game import GAME_MODE_ENDLESS, GAME_MODE_PROGRESS, Game
 
 
@@ -17,6 +24,7 @@ class ProgressModeTests(unittest.TestCase):
         game.enemy_kills = 0
         game.attack_speed_powerup = None
         game.attack_speed_powerup_pending = False
+        game.health_powerups = []
         game.won = False
         game.game_mode = GAME_MODE_ENDLESS
         game.regular_kills = 0
@@ -80,17 +88,99 @@ class ProgressModeTests(unittest.TestCase):
         game.enemies = []
         game.attack_speed_powerup = None
         game.attack_speed_powerup_pending = False
+        game.health_powerup_images = [pygame.Surface((64, 64), pygame.SRCALPHA)]
 
         with patch("rene_game.game.Enemy", FakeEnemy):
-            with patch("rene_game.game.random.randint", return_value=3):
-                game._spawn_enemy_group()
-            with patch("rene_game.game.random.randint", return_value=2):
-                game._spawn_enemy_group()
+            with patch("rene_game.game.random.choice", return_value=FakeEnemy):
+                with patch("rene_game.game.random.random", return_value=1.0):
+                    with patch("rene_game.game.random.randint", return_value=3):
+                        game._spawn_enemy_group()
+                    with patch("rene_game.game.random.randint", return_value=2):
+                        game._spawn_enemy_group()
 
         self.assertEqual(len(game.enemies), 5)
         for index, enemy in enumerate(game.enemies):
             for other in game.enemies[index + 1:]:
                 self.assertFalse(enemy.rect.colliderect(other.rect))
+
+    def test_spawn_enemy_selects_schoolboy_and_applies_difficulty(self):
+        game = Game.__new__(Game)
+        game.difficulty = "Hard"
+        game.enemies = []
+        game.health_powerup_images = [pygame.Surface((64, 64), pygame.SRCALPHA)]
+
+        with patch("rene_game.game.random.choice", return_value=SchoolboyEnemy):
+            with patch("rene_game.game.random.random", return_value=1.0):
+                with patch.object(SchoolboyEnemy, "_load_animations"):
+                    game.spawn_enemy(500)
+
+        enemy = game.enemies[0]
+        self.assertIsInstance(enemy, SchoolboyEnemy)
+        self.assertEqual(enemy.rect.x, 500)
+        self.assertEqual(enemy.max_hp, 2)
+        self.assertEqual(enemy.speed, 125)
+        self.assertEqual(enemy.damage, 12)
+
+    def test_heart_powerup_has_ten_percent_spawn_chance_and_heals_up_to_max(self):
+        game = Game.__new__(Game)
+        game.difficulty = "Normal"
+        game.enemies = []
+        game.health_powerups = []
+        game.health_powerup_images = [pygame.Surface((64, 64), pygame.SRCALPHA)]
+
+        game.attack_speed_powerup = None
+        game.attack_speed_powerup_pending = True
+        game.attack_speed_powerup_image = pygame.Surface(
+            (64, 64),
+            pygame.SRCALPHA,
+        )
+        game.player = Mock()
+        game.player.rect = pygame.Rect(145, 354, Player.WIDTH, Player.HEIGHT)
+
+        with patch("rene_game.game.random.choice", return_value=Enemy):
+            with patch("rene_game.game.random.random", return_value=0.09):
+                with patch.object(Enemy, "_load_animations"):
+                    game.spawn_enemy(500)
+
+        self.assertEqual(len(game.health_powerups), 1)
+        heart = game.health_powerups[0]
+        self.assertIs(heart.carrier, game.enemies[0])
+        game._attach_pending_attack_speed_powerup()
+        self.assertFalse(heart.rect.colliderect(game.enemies[0].rect))
+        self.assertFalse(
+            game.attack_speed_powerup.rect.colliderect(game.enemies[0].rect)
+        )
+        self.assertFalse(
+            heart.rect.colliderect(game.attack_speed_powerup.rect)
+        )
+
+        game.player.alive = True
+        game.player.health = 60
+        heart.carrier.alive = False
+        heart.update(game.player, 0)
+        game.player.rect = heart.rect.copy()
+        game._update_health_powerups(0)
+
+        self.assertEqual(game.player.health, 80)
+        self.assertEqual(game.health_powerups, [])
+
+        with patch("rene_game.game.random.choice", return_value=Enemy):
+            with patch("rene_game.game.random.random", return_value=0.09):
+                with patch.object(Enemy, "_load_animations"):
+                    game.spawn_enemy(500)
+        capped_heart = game.health_powerups[0]
+        capped_heart.carrier.alive = False
+        capped_heart.update(game.player, 0)
+        game.player.health = 90
+        game.player.rect = capped_heart.rect.copy()
+        game._update_health_powerups(0)
+        self.assertEqual(game.player.health, 100)
+
+        with patch("rene_game.game.random.choice", return_value=Enemy):
+            with patch("rene_game.game.random.random", return_value=0.1):
+                with patch.object(Enemy, "_load_animations"):
+                    game.spawn_enemy(500)
+        self.assertEqual(game.health_powerups, [])
 
     def test_melee_kill_awards_50_points(self):
         game = self.make_game()
@@ -339,6 +429,28 @@ class ProgressModeTests(unittest.TestCase):
 
         self.assertEqual(boss.hp, 0)
         self.assertFalse(boss.alive)
+
+    def test_lebron_is_used_for_mini_boss_only(self):
+        game = Game.__new__(Game)
+        game.difficulty = "Normal"
+        game.enemies = []
+        game.attack_speed_powerup_pending = False
+        game.attack_speed_powerup = None
+
+        with patch.object(LeBronMiniBoss, "_load_animations"):
+            game._spawn_boss("mini")
+
+        self.assertIsInstance(game.boss, LeBronMiniBoss)
+        self.assertEqual(game.boss.boss_type, "mini")
+        self.assertEqual(game.boss.max_hp, 10)
+
+        game.enemies.clear()
+        with patch.object(Boss, "_load_animations"):
+            game._spawn_boss("final")
+
+        self.assertIs(type(game.boss), Boss)
+        self.assertEqual(game.boss.boss_type, "final")
+        self.assertEqual(game.boss.max_hp, 20)
 
     def test_mode_selection_starts_progress_mode(self):
         game = Game.__new__(Game)
