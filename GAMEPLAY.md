@@ -2,13 +2,13 @@
 
 ## Starting a game
 
-1. From the main menu, choose **NEW GAME** (click it or press `1`); this opens mode selection.
-2. Select **ENDLESS MODE** or **PROGRESS MODE**. On this screen, press `1` for Endless or `2` for Progress.
-3. Rene starts with 100 health. The run ends when his health reaches zero, unless Progress mode is completed first.
+1. From the main menu, choose **NEW GAME** (click it or press `1`) to open mode selection.
+2. Select **ENDLESS MODE** or **STORY MODE**. Press `1` for Endless or `2` for Story.
+3. Story mode opens four illustrated Level 1 intro panels. Press **NEXT** to reveal each panel in the layered comic layout, then **CONTINUE** to begin gameplay.
 
-The background theme starts when opening New Game, loops into gameplay, and stops when returning to the main menu.
+Rene starts each run with 100 health. Press `R` after a run ends to restart in the same mode. Return to the main menu with `ESC`.
 
-Press `R` after a run ends to restart in the same mode. Return to the main menu with `ESC`.
+The background theme starts when Story gameplay begins, after the intro, and stops on round-clear, completion, and game-over screens. It restarts when the next round begins. Endless retains its existing music flow.
 
 ## Game modes
 
@@ -17,27 +17,28 @@ Press `R` after a run ends to restart in the same mode. Return to the main menu 
 - Regular enemies continue to spawn in groups as the run goes on.
 - At 1,000 score, the mini-boss appears once; at 3,000 score, the final boss appears once. Regular enemy group spawns pause while either boss is alive and resume after it is defeated.
 - There is no time limit or victory condition. The run ends when Rene is defeated.
-- The progress bar used by Progress mode is not shown.
 
-### Progress mode
+### Story mode
 
-The run has three milestones:
+Level 1 contains five rounds:
 
-1. Defeat 10 regular enemies.
-2. Defeat the mini-boss.
-3. Defeat the final boss to win.
+| Round | Enemies / boss |
+|---|---:|
+| 1.1 | 5 enemies |
+| 1.2 | 7 enemies |
+| 1.3 | 10 enemies |
+| 1.4 | 15 enemies |
+| 1.5 | Coach Phase 1 (Calm), 100 HP |
 
-Reaching 10 regular-enemy kills stops new regular groups from spawning and brings in the mini-boss. Existing regular enemies remain active. Defeating the mini-boss brings in the final boss. Defeating the final boss displays **WINNER!**; Rene being defeated at any point ends the run without a win.
+Enemy groups grow with each round. After all enemies in rounds 1.1–1.4 are defeated, a congratulations screen pauses gameplay for three seconds before the next round; **NEXT ROUND** skips the wait. The progress bar resets each round and tracks enemies defeated, then tracks Coach's remaining health in round 1.5. Coach slowly follows Rene, turns to face him, and attacks with a ranged projectile every 1.5 seconds; the arena background stays fixed during this fight. Defeating Coach displays **LEVEL 1 COMPLETE** and **LEVEL 2 COMING SOON**.
 
-The top-center bar represents these three stages: regular-enemy kills fill the first third, mini-boss health fills the second third as it is depleted, and final-boss health fills the last third. The bar is full when the final boss is defeated.
-
-Regular enemies use either the Pacquiao or schoolboy sprite set, selected randomly; both share the same health, movement, and attack rules. The mini-boss uses LeBron's walk and attack sprites, and the final boss uses its left/right walk and melee-attack animations. Both retain regular enemy movement and attack behavior. The mini-boss has 10 HP and the final boss has 20 HP. Boss speed and damage follow the selected difficulty.
+The top-center bar tracks the current Story round and its progress. The selected difficulty affects enemy and boss speed and damage, including Coach's projectile damage.
 
 ## Combat and health
 
 - Rene has 100 health. A hit grants 0.55 seconds of temporary damage protection.
 - Each regular enemy has 2 HP and awards 50 points when defeated. Bosses also award 50 points.
-- Press `SPACE` or click the on-screen **ATTACK** button to attack.
+- Press `SPACE` to jump. Click the on-screen **ATTACK** button to attack.
 - When one or more enemies are within 105 pixels horizontally and 70 pixels vertically, Rene punches and hits all nearby enemies.
 - Otherwise, Rene throws a basketball at the nearest living enemy. The ball homes toward that enemy and deals damage on impact.
 - Attacking with no living enemies still plays the punch animation and sound, but does not damage anything.
@@ -57,12 +58,7 @@ Regular enemies use either the Pacquiao or schoolboy sprite set, selected random
 
 ## Enemy waves and difficulty
 
-Regular groups spawn in both modes until Progress mode reaches its mini-boss stage:
-
-- At the start, a group contains a random 1–2 enemies and spawns every 5 seconds before the difficulty modifier.
-- Every 30 seconds, the maximum group size increases by 1, up to 5.
-- Every 30 seconds, the base spawn interval decreases by 0.5 seconds, down to 2 seconds. The selected difficulty modifier is applied after this minimum.
-- Groups are spaced apart as they enter from the right.
+Endless mode continues spawning groups over time. In Story mode, each round spawns a fixed number of enemies in groups that increase in size by round.
 
 | Difficulty | Enemy speed | Damage per hit | Spawn interval modifier |
 |---|---:|---:|---:|
@@ -77,9 +73,11 @@ Enemies move toward Rene and attack when close. An enemy attacks once every 1.15
 | Input | Action |
 |---|---|
 | `1` / `2` / `3` | From the main menu: mode selection / leaderboard / settings |
-| `1` / `2` | From mode selection: Endless / Progress |
+| `1` / `2` | From mode selection: Endless / Story |
+| `ENTER` / `SPACE` or click **NEXT** | Advance the Story intro or skip a round-clear intermission |
 | `A` / `D` | Move left / right |
-| `SPACE` or click **ATTACK** | Attack |
+| `SPACE` | Jump |
+| Click **ATTACK** | Attack |
 | `LEFT` / `RIGHT` | Change difficulty in settings |
 | `F` | Toggle fullscreen in settings |
 | `R` | Restart after a run ends |
@@ -87,4 +85,4 @@ Enemies move toward Rene and attack when close. An enemy attacks once every 1.15
 
 ## Score and saved data
 
-Each defeated enemy is worth 50 points. On defeat or a Progress-mode victory, a positive score is added to the local top-10 leaderboard. Difficulty and fullscreen settings are saved locally.
+Each defeated enemy is worth 50 points. On defeat or Level 1 completion, a positive score is added to the local top-10 leaderboard. Difficulty and fullscreen settings are saved locally.

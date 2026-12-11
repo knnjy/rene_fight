@@ -10,6 +10,8 @@ from .entities import (
     Boss,
     LeBronMiniBoss,
     WaterMonarchFinalBoss,
+    CoachPhaseOneBoss,
+    CoachProjectile,
     Basketball,
 )
 
@@ -35,13 +37,16 @@ HEALTH_POWERUP_HEAL_AMOUNT = 20
 CARRIED_ITEM_GAP = 24
 CARRIED_ITEM_SPACING = 12
 GAME_MODE_ENDLESS = "endless"
-GAME_MODE_PROGRESS = "progress"
-PROGRESS_REGULAR_KILLS = 10
+GAME_MODE_STORY = "story"
 MINI_BOSS_HP = 10
 FINAL_BOSS_HP = 20
-PROGRESS_SEGMENTS = 3
 ENDLESS_MINI_BOSS_SCORE = 1000
 ENDLESS_FINAL_BOSS_SCORE = 3000
+STORY_ROUND_ENEMY_COUNTS = (5, 7, 10, 15)
+STORY_ROUND_GROUP_MAX = (2, 3, 4, 5)
+STORY_ENEMY_GROUP_INTERVAL = 2.5
+STORY_STAGE_CLEAR_SECONDS = 3.0
+STORY_COACH_HP = 100
 
 
 class EnemyCarriedItem:
@@ -152,6 +157,29 @@ class Game:
             background,
             (background_width, GROUND_Y),
         )
+        stories_root = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "assets",
+            "Stories",
+            "lv1",
+        )
+        self.story_intro_images = [
+            pygame.image.load(
+                os.path.join(stories_root, f"intro1 ({index}).png")
+            ).convert()
+            for index in range(1, 5)
+        ]
+        story_panel_size = (470, 264)
+        self.story_intro_panels = [
+            pygame.transform.smoothscale(image, story_panel_size)
+            for image in self.story_intro_images
+        ]
+        self.story_intro_panel_positions = (
+            (20, 20),
+            (460, 28),
+            (14, 246),
+            (454, 254),
+        )
         self.clock = pygame.time.Clock()
         self.font = pygame.font.SysFont("arial", 22, bold=True)
         self.small_font = pygame.font.SysFont("arial", 16)
@@ -167,7 +195,7 @@ class Game:
         }
         self.mode_buttons = {
             GAME_MODE_ENDLESS: pygame.Rect(button_x, 210, button_width, button_height),
-            GAME_MODE_PROGRESS: pygame.Rect(button_x, 320, button_width, button_height),
+            GAME_MODE_STORY: pygame.Rect(button_x, 320, button_width, button_height),
         }
         self.back_button_rect = pygame.Rect((WIDTH - 200) // 2, HEIGHT - 82, 200, 50)
         self.difficulty_previous_rect = pygame.Rect(300, 225, 60, 54)
@@ -175,6 +203,15 @@ class Game:
         self.fullscreen_button_rect = pygame.Rect((WIDTH - 280) // 2, 315, 280, 54)
         self.game_over_menu_rect = pygame.Rect((WIDTH - 200) // 2, HEIGHT // 2 + 70, 200, 48)
         self.attack_button_rect = pygame.Rect(WIDTH - 178, HEIGHT - 105, 145, 68)
+        self.story_intro_back_rect = pygame.Rect(20, HEIGHT - 58, 130, 42)
+        self.story_intro_next_rect = pygame.Rect(WIDTH - 170, HEIGHT - 58, 150, 42)
+        self.story_advance_rect = pygame.Rect((WIDTH - 220) // 2, HEIGHT // 2 + 50, 220, 48)
+        self.story_complete_menu_rect = pygame.Rect(
+            (WIDTH - 200) // 2,
+            HEIGHT // 2 + 70,
+            200,
+            48,
+        )
         self.scene = "menu"
         self.game_mode = GAME_MODE_ENDLESS
         self.reset()
@@ -233,9 +270,14 @@ class Game:
         self.spawn_timer = self._spawn_interval()
         self.score = 0
         self.enemy_kills = 0
-        self.regular_kills = 0
-        self.progress_stage = "regular"
+        self.story_round = 1
+        self.story_enemies_spawned = 0
+        self.story_enemies_killed = 0
+        self.story_spawn_timer = 0.0
+        self.stage_clear_timer = 0.0
+        self.story_intro_index = 0
         self.boss = None
+        self.coach_projectiles = []
         self.endless_mini_boss_spawned = False
         self.endless_final_boss_spawned = False
         self.attack_speed_powerup = None
@@ -250,11 +292,95 @@ class Game:
             self.game_mode = mode
         self.reset()
         self.scene = "playing"
+        if self.game_mode == GAME_MODE_STORY:
+            self._begin_story_round(1)
         self._start_background_music()
 
     def _start_background_music(self):
         if not pygame.mixer.music.get_busy():
             pygame.mixer.music.play(-1)
+
+    def _open_story_intro(self):
+        self.game_mode = GAME_MODE_STORY
+        self.story_intro_index = 0
+        self.scene = "story_intro"
+        pygame.mixer.music.stop()
+
+    def _advance_story_intro(self):
+        if self.story_intro_index < len(self.story_intro_panels) - 1:
+            self.story_intro_index += 1
+            return
+        self.start_new_game(GAME_MODE_STORY)
+
+    def _begin_story_round(self, round_number):
+        self.story_round = round_number
+        self.story_enemies_spawned = 0
+        self.story_enemies_killed = 0
+        self.story_spawn_timer = 0.0
+        self.enemies.clear()
+        self.balls.clear()
+        self.coach_projectiles.clear()
+        self.boss = None
+        if round_number == 5:
+            self._spawn_boss("coach")
+
+    def _spawn_story_enemy_group(self):
+        target_count = STORY_ROUND_ENEMY_COUNTS[self.story_round - 1]
+        remaining_count = target_count - self.story_enemies_spawned
+        if remaining_count <= 0:
+            return
+
+        group_limit = min(
+            STORY_ROUND_GROUP_MAX[self.story_round - 1],
+            remaining_count,
+        )
+        group_size = random.randint(1, group_limit)
+        spawn_x = max(
+            [WIDTH + 20]
+            + [
+                enemy.rect.right + ENEMY_SPAWN_GAP
+                for enemy in self.enemies
+                if enemy.alive
+            ]
+        )
+        spacing = Enemy.WIDTH + ENEMY_SPAWN_GAP
+        for index in range(group_size):
+            self.spawn_enemy(spawn_x + index * spacing)
+        self.story_enemies_spawned += group_size
+        self.story_spawn_timer = STORY_ENEMY_GROUP_INTERVAL
+        self._attach_pending_attack_speed_powerup()
+
+    def _update_story_spawns(self, dt):
+        if self.story_round >= 5:
+            return
+
+        target_count = STORY_ROUND_ENEMY_COUNTS[self.story_round - 1]
+        if self.story_enemies_spawned >= target_count:
+            return
+
+        self.story_spawn_timer -= dt
+        if self.story_spawn_timer <= 0:
+            self._spawn_story_enemy_group()
+
+    def _check_story_round_clear(self):
+        if self.story_round >= 5:
+            return
+
+        target_count = STORY_ROUND_ENEMY_COUNTS[self.story_round - 1]
+        if (
+            self.story_enemies_spawned == target_count
+            and self.story_enemies_killed == target_count
+            and not any(enemy.alive for enemy in self.enemies)
+        ):
+            self.scene = "stage_clear"
+            self.stage_clear_timer = STORY_STAGE_CLEAR_SECONDS
+            pygame.mixer.music.stop()
+
+    def _advance_story_round(self):
+        if self.story_round < 5:
+            self._begin_story_round(self.story_round + 1)
+            self.scene = "playing"
+            self._start_background_music()
 
     def spawn_enemy(self, x=WIDTH + 20):
         enemy_type = random.choice((Enemy, SchoolboyEnemy))
@@ -297,7 +423,13 @@ class Game:
         self._attach_pending_attack_speed_powerup()
 
     def _spawn_boss(self, boss_type):
-        max_hp = MINI_BOSS_HP if boss_type == "mini" else FINAL_BOSS_HP
+        max_hp = (
+            MINI_BOSS_HP
+            if boss_type == "mini"
+            else STORY_COACH_HP
+            if boss_type == "coach"
+            else FINAL_BOSS_HP
+        )
         spawn_x = max(
             [WIDTH + 20]
             + [
@@ -306,14 +438,18 @@ class Game:
                 if enemy.alive
             ]
         )
-        boss_class = (
-            LeBronMiniBoss
-            if boss_type == "mini"
-            else WaterMonarchFinalBoss
-        )
+        boss_class = {
+            "mini": LeBronMiniBoss,
+            "final": WaterMonarchFinalBoss,
+            "coach": CoachPhaseOneBoss,
+        }[boss_type]
         boss = boss_class(spawn_x, GROUND_Y, boss_type, max_hp)
         rules = DIFFICULTY_RULES[self.difficulty]
-        boss.speed = rules["enemy_speed"]
+        boss.speed = (
+            CoachPhaseOneBoss.FOLLOW_SPEED
+            if boss_type == "coach"
+            else rules["enemy_speed"]
+        )
         boss.damage = rules["enemy_damage"]
         self.boss = boss
         self.enemies.append(boss)
@@ -333,23 +469,19 @@ class Game:
             self._maybe_spawn_endless_boss()
             return
 
-        if self.game_mode != GAME_MODE_PROGRESS:
+        if self.game_mode != GAME_MODE_STORY:
             return
 
         if isinstance(enemy, Boss):
-            if enemy.boss_type == "mini":
-                self.progress_stage = "final_boss"
-                self._spawn_boss("final")
-            elif enemy.boss_type == "final":
-                self.progress_stage = "complete"
+            if enemy.boss_type == "coach":
                 self.won = True
                 self.game_over = True
+                self.scene = "story_complete"
+                self.coach_projectiles.clear()
+                pygame.mixer.music.stop()
                 self._record_score()
-        elif self.progress_stage == "regular":
-            self.regular_kills += 1
-            if self.regular_kills >= PROGRESS_REGULAR_KILLS:
-                self.progress_stage = "mini_boss"
-                self._spawn_boss("mini")
+        elif self.story_round < 5:
+            self.story_enemies_killed += 1
 
     def _maybe_spawn_endless_boss(self):
         if self.boss is not None and self.boss.alive:
@@ -370,8 +502,8 @@ class Game:
             self._spawn_boss("final")
 
     def _should_spawn_regular_enemies(self):
-        if self.game_mode == GAME_MODE_PROGRESS:
-            return self.progress_stage == "regular"
+        if self.game_mode == GAME_MODE_STORY:
+            return False
         return self.boss is None or not self.boss.alive
 
     def _attach_pending_attack_speed_powerup(self):
@@ -437,22 +569,20 @@ class Game:
             self.player.attack_speed_multiplier = DOUBLE_ATTACK_SPEED
             self.attack_speed_powerup = None
 
-    def _progress_bar_state(self):
+    def _story_bar_state(self):
         if self.won:
-            return 1.0, "WINNER!"
-        if self.progress_stage == "regular":
-            progress = min(self.regular_kills / PROGRESS_REGULAR_KILLS, 1.0)
-            return progress / PROGRESS_SEGMENTS, (
-                f"ENEMIES {self.regular_kills}/{PROGRESS_REGULAR_KILLS}"
+            return 1.0, "LEVEL 1 COMPLETE"
+        if self.story_round < 5:
+            target_count = STORY_ROUND_ENEMY_COUNTS[self.story_round - 1]
+            progress = min(self.story_enemies_killed / target_count, 1.0)
+            return progress, (
+                f"ROUND 1.{self.story_round} "
+                f"ENEMIES {self.story_enemies_killed}/{target_count}"
             )
 
         boss_progress = 1.0 - self.boss.hp / self.boss.max_hp
-        if self.progress_stage == "mini_boss":
-            return (1.0 + boss_progress) / PROGRESS_SEGMENTS, (
-                f"MINI-BOSS {self.boss.hp}/{self.boss.max_hp} HP"
-            )
-        return (2.0 + boss_progress) / PROGRESS_SEGMENTS, (
-            f"FINAL BOSS {self.boss.hp}/{self.boss.max_hp} HP"
+        return boss_progress, (
+            f"ROUND 1.5 COACH {self.boss.hp}/{self.boss.max_hp} HP"
         )
 
     def _change_difficulty(self, direction):
@@ -525,13 +655,42 @@ class Game:
                     elif event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_1):
                         self.start_new_game(GAME_MODE_ENDLESS)
                     elif event.key == pygame.K_2:
-                        self.start_new_game(GAME_MODE_PROGRESS)
+                        self._open_story_intro()
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     if self.mode_buttons[GAME_MODE_ENDLESS].collidepoint(event.pos):
                         self.start_new_game(GAME_MODE_ENDLESS)
-                    elif self.mode_buttons[GAME_MODE_PROGRESS].collidepoint(event.pos):
-                        self.start_new_game(GAME_MODE_PROGRESS)
+                    elif self.mode_buttons[GAME_MODE_STORY].collidepoint(event.pos):
+                        self._open_story_intro()
                     elif self.back_button_rect.collidepoint(event.pos):
+                        self.scene = "menu"
+                        pygame.mixer.music.stop()
+            elif self.scene == "story_intro":
+                if event.type == pygame.KEYDOWN:
+                    if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+                        self.scene = "mode_select"
+                    elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                        self._advance_story_intro()
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    if self.story_intro_back_rect.collidepoint(event.pos):
+                        self.scene = "mode_select"
+                    elif self.story_intro_next_rect.collidepoint(event.pos):
+                        self._advance_story_intro()
+            elif self.scene == "stage_clear":
+                if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_ESCAPE:
+                        self.scene = "menu"
+                        pygame.mixer.music.stop()
+                    elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                        self._advance_story_round()
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    if self.story_advance_rect.collidepoint(event.pos):
+                        self._advance_story_round()
+            elif self.scene == "story_complete":
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                    self.scene = "menu"
+                    pygame.mixer.music.stop()
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    if self.story_complete_menu_rect.collidepoint(event.pos):
                         self.scene = "menu"
                         pygame.mixer.music.stop()
             elif self.scene == "leaderboard":
@@ -565,7 +724,7 @@ class Game:
                         self.scene = "menu"
                         pygame.mixer.music.stop()
                     elif event.key == pygame.K_SPACE and not self.game_over:
-                        self.attack()
+                        self.player.jump()
                     elif event.key == pygame.K_r and self.game_over:
                         self.start_new_game()
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -578,17 +737,28 @@ class Game:
         return True
 
     def update(self, dt):
+        if self.scene == "stage_clear":
+            self.stage_clear_timer = max(0.0, self.stage_clear_timer - dt)
+            if self.stage_clear_timer == 0.0:
+                self._advance_story_round()
+            return
         if self.scene != "playing" or self.game_over:
             return
         self.elapsed += dt
-        self.world_offset = (
-            self.world_offset + 115 * 0.35 * dt
-        ) % self.background_image.get_width()
+        if not (
+            self.game_mode == GAME_MODE_STORY
+            and self.story_round == 5
+        ):
+            self.world_offset = (
+                self.world_offset + 115 * 0.35 * dt
+            ) % self.background_image.get_width()
         keys = pygame.key.get_pressed()
         movement = int(keys[pygame.K_d]) - int(keys[pygame.K_a])
         self.player.update(dt, movement)
 
-        if self._should_spawn_regular_enemies():
+        if self.game_mode == GAME_MODE_STORY:
+            self._update_story_spawns(dt)
+        elif self._should_spawn_regular_enemies():
             self.spawn_timer -= dt
             if self.spawn_timer <= 0:
                 self._spawn_enemy_group()
@@ -596,7 +766,31 @@ class Game:
 
         for enemy in self.enemies:
             if enemy.alive:
-                enemy.update(dt, self.player, self.player.take_damage)
+                if isinstance(enemy, CoachPhaseOneBoss):
+                    if enemy.update(dt, self.player, self.player.take_damage):
+                        direction = (
+                            -1
+                            if self.player.rect.centerx < enemy.rect.centerx
+                            else 1
+                        )
+                        self.coach_projectiles.append(
+                            CoachProjectile(
+                                enemy.rect.centerx
+                                + direction * (enemy.rect.width // 2),
+                                self.player.rect.centery,
+                                direction,
+                                enemy.damage,
+                            )
+                        )
+                else:
+                    enemy.update(dt, self.player, self.player.take_damage)
+
+        for projectile in self.coach_projectiles:
+            projectile.update(dt, self.player)
+        self.coach_projectiles = [
+            projectile for projectile in self.coach_projectiles
+            if projectile.alive
+        ]
 
         for ball in self.balls:
             if ball.update(dt):
@@ -609,6 +803,10 @@ class Game:
         if not self.game_over and not self.player.alive:
             self.game_over = True
             self._record_score()
+            if self.game_mode == GAME_MODE_STORY:
+                pygame.mixer.music.stop()
+        if not self.game_over and self.game_mode == GAME_MODE_STORY:
+            self._check_story_round_clear()
 
     def draw_background(self):
         self.screen.fill(BG)
@@ -627,8 +825,8 @@ class Game:
         self.screen.blit(self.font.render(f"RENE  {self.player.health}/100", True, WHITE), (22, 51))
         self.screen.blit(self.font.render(f"SCORE  {self.score}", True, WHITE), (WIDTH - 175, 24))
 
-        if self.game_mode == GAME_MODE_PROGRESS:
-            progress, progress_label = self._progress_bar_state()
+        if self.game_mode == GAME_MODE_STORY:
+            progress, progress_label = self._story_bar_state()
             progress_rect = pygame.Rect((WIDTH - 280) // 2, 20, 280, 20)
             pygame.draw.rect(self.screen, (55, 55, 65), progress_rect, border_radius=6)
             fill_width = round((progress_rect.width - 6) * progress)
@@ -658,7 +856,14 @@ class Game:
                 self.small_font.render("2X ATTACK SPEED", True, YELLOW),
                 (WIDTH - 175, 52),
             )
-        self.screen.blit(self.small_font.render("A/D: RUN   SPACE: NEAR = PUNCH, FAR = THROW   |   ESC: MENU", True, (205, 210, 220)), (22, HEIGHT - 27))
+        self.screen.blit(
+            self.small_font.render(
+                "A/D: MOVE   SPACE: JUMP   CLICK ATTACK   |   ESC: MENU",
+                True,
+                (205, 210, 220),
+            ),
+            (22, HEIGHT - 27),
+        )
 
         # On-screen attack control
         self.attack_button_rect = pygame.Rect(WIDTH - 178, HEIGHT - 105, 145, 68)
@@ -694,13 +899,13 @@ class Game:
         self._draw_button(self.mode_buttons[GAME_MODE_ENDLESS], "ENDLESS MODE")
         endless_hint = self.small_font.render("Survive until Rene is defeated", True, WHITE)
         self.screen.blit(endless_hint, endless_hint.get_rect(center=(WIDTH // 2, 280)))
-        self._draw_button(self.mode_buttons[GAME_MODE_PROGRESS], "PROGRESS MODE")
-        progress_hint = self.small_font.render(
-            "Defeat 10 enemies, then the mini-boss and final boss",
+        self._draw_button(self.mode_buttons[GAME_MODE_STORY], "STORY MODE")
+        story_hint = self.small_font.render(
+            "Follow Rene through the story campaign",
             True,
             WHITE,
         )
-        self.screen.blit(progress_hint, progress_hint.get_rect(center=(WIDTH // 2, 390)))
+        self.screen.blit(story_hint, story_hint.get_rect(center=(WIDTH // 2, 390)))
         self._draw_button(self.back_button_rect, "BACK")
 
     def draw_leaderboard(self):
@@ -730,6 +935,65 @@ class Game:
         self.screen.blit(hint, hint.get_rect(center=(WIDTH // 2, 400)))
         self._draw_button(self.back_button_rect, "BACK")
 
+    def draw_story_intro(self):
+        self.screen.fill((119, 78, 50))
+        for y in range(0, HEIGHT, 68):
+            pygame.draw.line(self.screen, (143, 98, 66), (0, y), (WIDTH, y), 2)
+
+        for index, position in enumerate(self.story_intro_panel_positions):
+            if index > self.story_intro_index:
+                break
+            image_rect = pygame.Rect(position, self.story_intro_panels[index].get_size())
+            frame_rect = image_rect.inflate(10, 10)
+            pygame.draw.rect(self.screen, (35, 25, 19), frame_rect.move(4, 5))
+            pygame.draw.rect(self.screen, (224, 204, 165), frame_rect)
+            self.screen.blit(self.story_intro_panels[index], image_rect)
+            pygame.draw.rect(self.screen, (35, 25, 19), image_rect, 3)
+
+        self._draw_button(self.story_intro_back_rect, "BACK")
+        label = (
+            "CONTINUE"
+            if self.story_intro_index == len(self.story_intro_panels) - 1
+            else "NEXT"
+        )
+        self._draw_button(self.story_intro_next_rect, label, selected=True)
+
+    def draw_story_stage_clear(self):
+        shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        shade.fill((0, 0, 0, 180))
+        self.screen.blit(shade, (0, 0))
+        panel = pygame.Rect(190, 150, WIDTH - 380, 310)
+        pygame.draw.rect(self.screen, (35, 43, 58), panel, border_radius=18)
+        pygame.draw.rect(self.screen, ORANGE, panel, 3, border_radius=18)
+        title = self.big_font.render("CONGRATULATIONS!", True, WHITE)
+        self.screen.blit(title, title.get_rect(center=(WIDTH // 2, 220)))
+        subtitle = self.font.render(
+            f"ROUND 1.{self.story_round} COMPLETE",
+            True,
+            YELLOW,
+        )
+        self.screen.blit(subtitle, subtitle.get_rect(center=(WIDTH // 2, 280)))
+        countdown = self.small_font.render(
+            f"Next round begins in {max(1, int(self.stage_clear_timer + 0.999))} seconds",
+            True,
+            WHITE,
+        )
+        self.screen.blit(countdown, countdown.get_rect(center=(WIDTH // 2, 316)))
+        self._draw_button(self.story_advance_rect, "NEXT ROUND", selected=True)
+
+    def draw_story_complete(self):
+        shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        shade.fill((0, 0, 0, 185))
+        self.screen.blit(shade, (0, 0))
+        panel = pygame.Rect(160, 145, WIDTH - 320, 260)
+        pygame.draw.rect(self.screen, (35, 43, 58), panel, border_radius=18)
+        pygame.draw.rect(self.screen, ORANGE, panel, 3, border_radius=18)
+        title = self.big_font.render("LEVEL 1 COMPLETE", True, WHITE)
+        self.screen.blit(title, title.get_rect(center=(WIDTH // 2, 220)))
+        subtitle = self.font.render("LEVEL 2 COMING SOON", True, YELLOW)
+        self.screen.blit(subtitle, subtitle.get_rect(center=(WIDTH // 2, 280)))
+        self._draw_button(self.story_complete_menu_rect, "MAIN MENU")
+
     def draw(self):
         if self.scene == "menu":
             self.draw_main_menu()
@@ -737,6 +1001,10 @@ class Game:
             return
         if self.scene == "mode_select":
             self.draw_mode_select()
+            pygame.display.flip()
+            return
+        if self.scene == "story_intro":
+            self.draw_story_intro()
             pygame.display.flip()
             return
         if self.scene == "leaderboard":
@@ -751,6 +1019,8 @@ class Game:
         self.draw_background()
         for enemy in self.enemies:
             enemy.draw(self.screen)
+        for projectile in self.coach_projectiles:
+            projectile.draw(self.screen)
         for ball in self.balls:
             ball.draw(self.screen)
         self.player.draw(self.screen)
@@ -760,7 +1030,11 @@ class Game:
             powerup.draw(self.screen)
         self.draw_ui()
 
-        if self.game_over:
+        if self.scene == "stage_clear":
+            self.draw_story_stage_clear()
+        elif self.scene == "story_complete":
+            self.draw_story_complete()
+        elif self.game_over:
             shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
             shade.fill((0, 0, 0, 175))
             self.screen.blit(shade, (0, 0))

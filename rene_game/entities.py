@@ -80,6 +80,40 @@ class Basketball:
         surface.blit(image, image.get_rect(center=self.rect.center))
 
 
+class CoachProjectile:
+    IMAGE_PATH = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)),
+        "assets",
+        "mob",
+        "Coach_phase_1_calm",
+        "long_range_projectile_01.png",
+    )
+    SPEED = 460
+    _image = None
+
+    def __init__(self, x, y, direction, damage):
+        if self.__class__._image is None:
+            image = pygame.image.load(self.IMAGE_PATH).convert_alpha()
+            self.__class__._image = pygame.transform.smoothscale(image, (72, 46))
+        self.image = self.__class__._image
+        self.rect = self.image.get_rect(center=(round(x), round(y)))
+        self.direction = direction
+        self.damage = damage
+        self.alive = True
+
+    def update(self, dt, player):
+        self.rect.x += round(self.direction * self.SPEED * dt)
+        if self.rect.colliderect(player.rect):
+            player.take_damage(self.damage)
+            self.alive = False
+        elif self.rect.right < 0 or self.rect.left > WIDTH:
+            self.alive = False
+
+    def draw(self, surface):
+        image = pygame.transform.flip(self.image, self.direction < 0, False)
+        surface.blit(image, image.get_rect(center=self.rect.center))
+
+
 class Enemy:
     WIDTH = 64
     HEIGHT = 76
@@ -128,14 +162,7 @@ class Enemy:
         cls._attack_frames = load_frames("attack", 8)
 
     def update(self, dt, player, damage_player):
-        self.flash_timer = max(0, self.flash_timer - dt)
-        self.animation_time += dt
-        self.animation_state_time += dt
-        self.animation_timer = max(0.0, self.animation_timer - dt)
-        if self.animation_timer == 0.0:
-            if self.animation_state != "idle":
-                self.animation_state_time = 0.0
-            self.animation_state = "idle"
+        self._update_animation(dt)
         distance = self.rect.left - player.rect.right
 
         if distance > 7:
@@ -149,6 +176,19 @@ class Enemy:
                 self.animation_timer = 0.80
                 self.animation_state_time = 0.0
 
+    def _update_animation(self, dt):
+        self.flash_timer = max(0, self.flash_timer - dt)
+        self.animation_time += dt
+        self.animation_state_time += dt
+        self.animation_timer = max(0.0, self.animation_timer - dt)
+        if self.animation_timer == 0.0:
+            if self.animation_state != "idle":
+                self.animation_state_time = 0.0
+            self.animation_state = "idle"
+
+    def _should_flip_horizontally(self):
+        return self.FLIP_HORIZONTALLY
+
     def hit(self):
         self.hp -= 1
         self.flash_timer = 0.18
@@ -161,7 +201,7 @@ class Enemy:
         frame_index = int(frame_time * fps) % len(frames)
         image = pygame.transform.flip(
             frames[frame_index],
-            self.FLIP_HORIZONTALLY,
+            self._should_flip_horizontally(),
             False,
         )
         if self.SPRITE_SCALE != 1.0:
@@ -371,11 +411,122 @@ class WaterMonarchFinalBoss(Boss):
         return walk_frames[:1], 8, self.animation_time
 
 
+class CoachPhaseOneBoss(Boss):
+    WIDTH = 88
+    HEIGHT = 112
+    SPRITE_SCALE = 1.0
+    ANIMATION_ROOT = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)),
+        "assets",
+        "mob",
+        "Coach_phase_1_calm",
+    )
+    _idle_frames = None
+    _run_frames = None
+    _attack_frames = None
+    SKILL_INTERVAL = 1.5
+    FOLLOW_DISTANCE = 160
+    FOLLOW_SPEED = 55
+
+    def __init__(self, x, ground_y, boss_type, max_hp):
+        self.is_walking = False
+        self.facing_direction = -1
+        self.skill_timer = 0.75
+        super().__init__(x, ground_y, boss_type, max_hp)
+        self.speed = self.FOLLOW_SPEED
+
+    @classmethod
+    def _load_animations(cls):
+        if cls._idle_frames is not None:
+            return
+
+        def load_raw_frames(state, count):
+            frames = []
+            for index in range(1, count + 1):
+                path = os.path.join(
+                    cls.ANIMATION_ROOT,
+                    f"{state}_{index:02d}.png",
+                )
+                image = pygame.image.load(path).convert_alpha()
+                frames.append(image)
+            return frames
+
+        animation_frames = {
+            "idle": load_raw_frames("idle", 4),
+            "run": load_raw_frames("run", 3),
+            "attack": load_raw_frames("long_range_attack", 2),
+        }
+        canvas_width = max(
+            image.get_width()
+            for frames in animation_frames.values()
+            for image in frames
+        )
+        canvas_height = max(
+            image.get_height()
+            for frames in animation_frames.values()
+            for image in frames
+        )
+
+        def normalize_frames(frames):
+            normalized_frames = []
+            for image in frames:
+                canvas = pygame.Surface(
+                    (canvas_width, canvas_height),
+                    pygame.SRCALPHA,
+                )
+                canvas.blit(
+                    image,
+                    (
+                        (canvas_width - image.get_width()) // 2,
+                        canvas_height - image.get_height(),
+                    ),
+                )
+                normalized_frames.append(pygame.transform.scale2x(canvas))
+            return normalized_frames
+
+        cls._idle_frames = normalize_frames(animation_frames["idle"])
+        cls._run_frames = normalize_frames(animation_frames["run"])
+        cls._attack_frames = normalize_frames(animation_frames["attack"])
+
+    def update(self, dt, player, damage_player):
+        distance = player.rect.centerx - self.rect.centerx
+        self.facing_direction = 1 if distance >= 0 else -1
+        self.is_walking = abs(distance) > self.FOLLOW_DISTANCE
+        if self.is_walking:
+            travel = min(
+                abs(distance) - self.FOLLOW_DISTANCE,
+                self.speed * dt,
+            )
+            self.rect.x += round(self.facing_direction * travel)
+
+        self._update_animation(dt)
+        self.skill_timer = max(0.0, self.skill_timer - dt)
+        if self.skill_timer == 0.0:
+            self.skill_timer = self.SKILL_INTERVAL
+            self.animation_state = "skill"
+            self.animation_timer = 0.45
+            self.animation_state_time = 0.0
+            return True
+        return False
+
+    def _should_flip_horizontally(self):
+        return self.facing_direction < 0
+
+    def _draw_animation(self):
+        if self.animation_state in ("punch", "skill"):
+            return self._attack_frames, 8, self.animation_state_time
+        if self.is_walking:
+            return self._run_frames, 6, self.animation_time
+        return self._idle_frames, 8, self.animation_time
+
+
 class Player:
     WIDTH = 46
     HEIGHT = 76
     MELEE_RANGE = 105
     MOVE_SPEED = 240
+    JUMP_VELOCITY = -550
+    GRAVITY = 1400
     ANIMATION_ROOT = os.path.join(
         os.path.dirname(os.path.dirname(__file__)),
         "assets",
@@ -387,6 +538,9 @@ class Player:
     def __init__(self, ground_y):
         self.rect = pygame.Rect(145, ground_y - self.HEIGHT, self.WIDTH, self.HEIGHT)
         self.x = float(self.rect.x)
+        self.ground_y = ground_y
+        self.vertical_velocity = 0.0
+        self.is_jumping = False
         self.health = 100
         self.attack_cooldown = 0.0
         self.attack_speed_multiplier = 1.0
@@ -446,6 +600,14 @@ class Player:
             )
             self.rect.x = round(self.x)
 
+        if self.is_jumping:
+            self.rect.y += round(self.vertical_velocity * dt)
+            self.vertical_velocity += self.GRAVITY * dt
+            if self.rect.bottom >= self.ground_y:
+                self.rect.bottom = self.ground_y
+                self.vertical_velocity = 0.0
+                self.is_jumping = False
+
         self.walk_phase += dt * 9
         self.attack_cooldown = max(0, self.attack_cooldown - dt)
         self.invulnerable = max(0, self.invulnerable - dt)
@@ -457,6 +619,13 @@ class Player:
             if self.animation_state != movement_state:
                 self.animation_state = movement_state
                 self.animation_state_time = 0.0
+
+    def jump(self):
+        if not self.alive or self.is_jumping:
+            return False
+        self.vertical_velocity = self.JUMP_VELOCITY
+        self.is_jumping = True
+        return True
 
     def attack(self, enemies):
         if self.attack_cooldown > 0 or not self.alive:

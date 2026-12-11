@@ -5,16 +5,19 @@ import pygame
 from rene_game.entities import (
     Basketball,
     Boss,
+    CoachPhaseOneBoss,
+    CoachProjectile,
     Enemy,
     LeBronMiniBoss,
     Player,
     SchoolboyEnemy,
     WaterMonarchFinalBoss,
 )
-from rene_game.game import GAME_MODE_ENDLESS, GAME_MODE_PROGRESS, Game
+from rene_game.game import GAME_MODE_ENDLESS, GAME_MODE_STORY, Game
+from rene_game.settings import GROUND_Y
 
 
-class ProgressModeTests(unittest.TestCase):
+class StoryModeTests(unittest.TestCase):
     def make_game(self):
         game = Game.__new__(Game)
         game.elapsed = 0
@@ -28,8 +31,13 @@ class ProgressModeTests(unittest.TestCase):
         game.health_powerups = []
         game.won = False
         game.game_mode = GAME_MODE_ENDLESS
-        game.regular_kills = 0
-        game.progress_stage = "regular"
+        game.story_round = 1
+        game.story_enemies_spawned = 0
+        game.story_enemies_killed = 0
+        game.story_spawn_timer = 0.0
+        game.stage_clear_timer = 0.0
+        game.coach_projectiles = []
+        game.balls = []
         game.boss = None
         game.endless_mini_boss_spawned = False
         game.endless_final_boss_spawned = False
@@ -395,66 +403,275 @@ class ProgressModeTests(unittest.TestCase):
         self.assertIs(game.boss, final_boss)
         self.assertTrue(game._should_spawn_regular_enemies())
 
-    def test_progress_bar_tracks_kills_and_boss_health(self):
+    def test_story_bar_tracks_round_kills_and_coach_health(self):
         game = self.make_game()
-        game.game_mode = GAME_MODE_PROGRESS
-        game.regular_kills = 5
-        self.assertEqual(game._progress_bar_state(), (1 / 6, "ENEMIES 5/10"))
+        game.game_mode = GAME_MODE_STORY
+        game.story_round = 2
+        game.story_enemies_killed = 3
+        progress, label = game._story_bar_state()
+        self.assertAlmostEqual(progress, 3 / 7)
+        self.assertEqual(label, "ROUND 1.2 ENEMIES 3/7")
 
-        mini_boss = Boss.__new__(Boss)
-        mini_boss.hp = 5
-        mini_boss.max_hp = 10
-        game.progress_stage = "mini_boss"
-        game.boss = mini_boss
-        progress, label = game._progress_bar_state()
+        coach = Boss.__new__(Boss)
+        coach.hp = 50
+        coach.max_hp = 100
+        game.story_round = 5
+        game.boss = coach
+        progress, label = game._story_bar_state()
         self.assertEqual(progress, 0.5)
-        self.assertEqual(label, "MINI-BOSS 5/10 HP")
-
-        final_boss = Boss.__new__(Boss)
-        final_boss.hp = 10
-        final_boss.max_hp = 20
-        game.progress_stage = "final_boss"
-        game.boss = final_boss
-        progress, label = game._progress_bar_state()
-        self.assertAlmostEqual(progress, 5 / 6)
-        self.assertEqual(label, "FINAL BOSS 10/20 HP")
+        self.assertEqual(label, "ROUND 1.5 COACH 50/100 HP")
 
         game.won = True
-        self.assertEqual(game._progress_bar_state(), (1.0, "WINNER!"))
+        self.assertEqual(game._story_bar_state(), (1.0, "LEVEL 1 COMPLETE"))
 
-    def test_final_boss_defeat_wins_progress_mode(self):
+    def test_coach_defeat_completes_story_level_one(self):
         game = self.make_game()
-        game.game_mode = GAME_MODE_PROGRESS
-        game.progress_stage = "final_boss"
+        game.game_mode = GAME_MODE_STORY
+        game.story_round = 5
         game._record_score = Mock()
-        final_boss = Boss.__new__(Boss)
-        final_boss.boss_type = "final"
+        coach = Boss.__new__(Boss)
+        coach.boss_type = "coach"
 
-        game._register_enemy_kill(final_boss)
+        with patch("rene_game.game.pygame.mixer.music.stop"):
+            game._register_enemy_kill(coach)
 
         self.assertTrue(game.won)
         self.assertTrue(game.game_over)
-        self.assertEqual(game.progress_stage, "complete")
+        self.assertEqual(game.scene, "story_complete")
         game._record_score.assert_called_once_with()
 
-    def test_tenth_regular_kill_spawns_mini_boss_then_final_boss(self):
+    def test_round_kills_do_not_trigger_boss_before_round_five(self):
         game = self.make_game()
-        game.game_mode = GAME_MODE_PROGRESS
-        game.regular_kills = 9
+        game.game_mode = GAME_MODE_STORY
+        game.story_round = 4
         game._spawn_boss = Mock()
 
         game._register_enemy_kill(Enemy.__new__(Enemy))
 
-        self.assertEqual(game.progress_stage, "mini_boss")
-        game._spawn_boss.assert_called_once_with("mini")
+        self.assertEqual(game.story_enemies_killed, 1)
+        game._spawn_boss.assert_not_called()
 
-        game._spawn_boss.reset_mock()
-        mini_boss = Boss.__new__(Boss)
-        mini_boss.boss_type = "mini"
-        game._register_enemy_kill(mini_boss)
+    def test_story_round_five_spawns_coach_boss(self):
+        game = Game.__new__(Game)
+        game.difficulty = "Normal"
+        game.enemies = []
+        game.balls = []
+        game.attack_speed_powerup_pending = False
+        game.attack_speed_powerup = None
+        game.coach_projectiles = []
 
-        self.assertEqual(game.progress_stage, "final_boss")
-        game._spawn_boss.assert_called_once_with("final")
+        with patch.object(CoachPhaseOneBoss, "_load_animations"):
+            game._begin_story_round(5)
+
+        self.assertIsInstance(game.boss, CoachPhaseOneBoss)
+        self.assertEqual(game.boss.boss_type, "coach")
+        self.assertEqual(game.boss.max_hp, 100)
+        self.assertEqual(game.boss.speed, CoachPhaseOneBoss.FOLLOW_SPEED)
+
+    def test_story_round_clear_requires_all_spawned_enemies_to_be_defeated(self):
+        game = self.make_game()
+        game.game_mode = GAME_MODE_STORY
+        game.story_round = 1
+        game.story_enemies_spawned = 5
+        game.story_enemies_killed = 4
+        game.scene = "playing"
+
+        with patch("rene_game.game.pygame.mixer.music.stop") as stop_music:
+            game._check_story_round_clear()
+        self.assertEqual(game.scene, "playing")
+        stop_music.assert_not_called()
+
+        game.story_enemies_killed = 5
+        with patch("rene_game.game.pygame.mixer.music.stop") as stop_music:
+            game._check_story_round_clear()
+        stop_music.assert_called_once_with()
+        self.assertEqual(game.scene, "stage_clear")
+        self.assertEqual(game.stage_clear_timer, 3.0)
+
+    def test_story_round_clear_auto_advances_after_brief_intermission(self):
+        game = Game.__new__(Game)
+        game.scene = "stage_clear"
+        game.stage_clear_timer = 3.0
+        game._advance_story_round = Mock()
+
+        game.update(2.8)
+        game._advance_story_round.assert_not_called()
+        game.update(0.3)
+        game._advance_story_round.assert_called_once_with()
+
+    def test_coach_arena_does_not_scroll_but_regular_story_rounds_do(self):
+        game = Game.__new__(Game)
+        game.scene = "playing"
+        game.game_over = False
+        game.game_mode = GAME_MODE_STORY
+        game.story_round = 5
+        game.elapsed = 0
+        game.world_offset = 0
+        game.background_image = pygame.Surface((300, 200))
+        game.player = Mock()
+        game.player.alive = True
+        game.enemies = []
+        game.coach_projectiles = []
+        game.balls = []
+        game.attack_speed_powerup = None
+        game.health_powerups = []
+        game._update_story_spawns = Mock()
+        game._update_attack_speed_powerup = Mock()
+        game._update_health_powerups = Mock()
+        game._check_story_round_clear = Mock()
+
+        with patch("rene_game.game.pygame.key.get_pressed", return_value=[0] * 512):
+            game.update(1.0)
+        self.assertEqual(game.world_offset, 0)
+
+        game.story_round = 4
+        with patch("rene_game.game.pygame.key.get_pressed", return_value=[0] * 512):
+            game.update(1.0)
+        self.assertNotEqual(game.world_offset, 0)
+
+    def test_coach_ranged_skill_fires_every_one_and_a_half_seconds_without_contact_damage(self):
+        with patch.object(CoachPhaseOneBoss, "_load_animations"):
+            coach = CoachPhaseOneBoss(200, 300, "coach", 100)
+        coach.skill_timer = 0.1
+        player = Mock(rect=pygame.Rect(190, 100, 46, 76))
+        damage_player = Mock()
+
+        self.assertTrue(coach.update(0.1, player, damage_player))
+        self.assertFalse(coach.update(1.49, player, damage_player))
+        self.assertTrue(coach.update(0.02, player, damage_player))
+
+        damage_player.assert_not_called()
+        self.assertEqual(coach.animation_state, "skill")
+        self.assertEqual(coach.skill_timer, CoachPhaseOneBoss.SKILL_INTERVAL)
+
+    def test_coach_follows_slowly_in_both_directions_and_faces_player(self):
+        with patch.object(CoachPhaseOneBoss, "_load_animations"):
+            coach = CoachPhaseOneBoss(700, 300, "coach", 100)
+        coach.skill_timer = 10.0
+        player = Mock(rect=pygame.Rect(0, 100, 46, 76))
+
+        coach.update(1.0, player, Mock())
+
+        self.assertEqual(coach.rect.x, 700 - CoachPhaseOneBoss.FOLLOW_SPEED)
+        self.assertEqual(coach.facing_direction, -1)
+        self.assertTrue(coach._should_flip_horizontally())
+
+        player.rect.x = 900
+        coach.update(1.0, player, Mock())
+
+        self.assertEqual(coach.rect.x, 700)
+        self.assertEqual(coach.facing_direction, 1)
+        self.assertFalse(coach._should_flip_horizontally())
+
+    def test_player_jump_is_single_airborne_jump_and_lands_on_ground(self):
+        with patch.object(Player, "_load_animations"):
+            player = Player(GROUND_Y)
+
+        self.assertTrue(player.jump())
+        self.assertFalse(player.jump())
+        player.update(0.2)
+        self.assertLess(player.rect.bottom, GROUND_Y)
+
+        while player.is_jumping:
+            player.update(0.02)
+
+        self.assertEqual(player.rect.bottom, GROUND_Y)
+        self.assertEqual(player.vertical_velocity, 0.0)
+        self.assertTrue(player.jump())
+
+    def test_space_jumps_and_on_screen_attack_button_still_attacks(self):
+        game = Game.__new__(Game)
+        game.scene = "playing"
+        game.game_over = False
+        game.player = Mock()
+        game.attack = Mock()
+        game.attack_button_rect = pygame.Rect(700, 400, 140, 60)
+        space_event = pygame.event.Event(
+            pygame.KEYDOWN,
+            key=pygame.K_SPACE,
+        )
+
+        with patch("rene_game.game.pygame.event.get", return_value=[space_event]):
+            game.handle_events()
+
+        game.player.jump.assert_called_once_with()
+        game.attack.assert_not_called()
+
+        attack_click = pygame.event.Event(
+            pygame.MOUSEBUTTONDOWN,
+            button=1,
+            pos=game.attack_button_rect.center,
+        )
+        with patch("rene_game.game.pygame.event.get", return_value=[attack_click]):
+            game.handle_events()
+
+        game.attack.assert_called_once_with()
+
+    def test_coach_projectile_deals_damage_on_collision(self):
+        old_image = CoachProjectile._image
+        CoachProjectile._image = pygame.Surface((72, 46), pygame.SRCALPHA)
+        try:
+            projectile = CoachProjectile(100, 100, -1, 8)
+            player = Mock()
+            player.rect = pygame.Rect(90, 85, 20, 30)
+
+            projectile.update(0.01, player)
+
+            player.take_damage.assert_called_once_with(8)
+            self.assertFalse(projectile.alive)
+        finally:
+            CoachProjectile._image = old_image
+
+    def test_story_round_spawning_caps_group_at_remaining_enemy_count(self):
+        game = Game.__new__(Game)
+        game.story_round = 1
+        game.story_enemies_spawned = 4
+        game.enemies = []
+        game.spawn_enemy = Mock()
+        game._attach_pending_attack_speed_powerup = Mock()
+
+        with patch("rene_game.game.random.randint", return_value=1) as randint:
+            game._spawn_story_enemy_group()
+
+        randint.assert_called_once_with(1, 1)
+        self.assertEqual(game.story_enemies_spawned, 5)
+        game.spawn_enemy.assert_called_once()
+
+    def test_story_rounds_spawn_the_configured_enemy_counts(self):
+        for round_number, target_count in enumerate((5, 7, 10, 15), start=1):
+            with self.subTest(round_number=round_number):
+                game = Game.__new__(Game)
+                game.story_round = round_number
+                game.story_enemies_spawned = 0
+                game.enemies = []
+                game.spawn_enemy = Mock()
+                game._attach_pending_attack_speed_powerup = Mock()
+
+                with patch(
+                    "rene_game.game.random.randint",
+                    side_effect=lambda _low, high: high,
+                ):
+                    while game.story_enemies_spawned < target_count:
+                        game._spawn_story_enemy_group()
+
+                self.assertEqual(game.story_enemies_spawned, target_count)
+                self.assertEqual(game.spawn_enemy.call_count, target_count)
+
+    def test_next_story_round_advances_through_round_five(self):
+        game = self.make_game()
+        game.story_round = 4
+        game._begin_story_round = Mock()
+
+        with patch(
+            "rene_game.game.pygame.mixer.music.get_busy",
+            return_value=False,
+        ):
+            with patch("rene_game.game.pygame.mixer.music.play") as play_music:
+                game._advance_story_round()
+
+        game._begin_story_round.assert_called_once_with(5)
+        self.assertEqual(game.scene, "playing")
+        play_music.assert_called_once_with(-1)
 
     def test_boss_has_configured_health(self):
         with patch.object(Boss, "_load_animations"):
@@ -492,23 +709,49 @@ class ProgressModeTests(unittest.TestCase):
         self.assertEqual(game.boss.boss_type, "final")
         self.assertEqual(game.boss.max_hp, 20)
 
-    def test_mode_selection_starts_progress_mode(self):
+    def test_mode_selection_opens_story_intro(self):
         game = Game.__new__(Game)
         game.scene = "mode_select"
-        game.start_new_game = Mock()
-        choose_progress = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_2)
+        game._open_story_intro = Mock()
+        choose_story = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_2)
 
-        with patch("rene_game.game.pygame.event.get", return_value=[choose_progress]):
+        with patch("rene_game.game.pygame.event.get", return_value=[choose_story]):
             self.assertTrue(game.handle_events())
 
-        game.start_new_game.assert_called_once_with(GAME_MODE_PROGRESS)
+        game._open_story_intro.assert_called_once_with()
+
+    def test_opening_story_intro_stops_music_and_starts_at_first_panel(self):
+        game = Game.__new__(Game)
+
+        with patch("rene_game.game.pygame.mixer.music.stop") as stop_music:
+            game._open_story_intro()
+
+        self.assertEqual(game.game_mode, GAME_MODE_STORY)
+        self.assertEqual(game.story_intro_index, 0)
+        self.assertEqual(game.scene, "story_intro")
+        stop_music.assert_called_once_with()
+
+    def test_story_intro_reveals_four_images_before_continuing(self):
+        game = Game.__new__(Game)
+        game.story_intro_panels = [pygame.Surface((10, 10)) for _ in range(4)]
+        game.story_intro_index = 0
+        game.start_new_game = Mock()
+
+        for expected_index in range(1, 4):
+            game._advance_story_intro()
+            self.assertEqual(game.story_intro_index, expected_index)
+            game.start_new_game.assert_not_called()
+
+        game._advance_story_intro()
+        game.start_new_game.assert_called_once_with(GAME_MODE_STORY)
 
     def test_starting_either_mode_loops_background_music(self):
-        for mode in (GAME_MODE_ENDLESS, GAME_MODE_PROGRESS):
+        for mode in (GAME_MODE_ENDLESS, GAME_MODE_STORY):
             with self.subTest(mode=mode):
                 game = Game.__new__(Game)
                 game.game_mode = GAME_MODE_ENDLESS
                 game.reset = Mock()
+                game._begin_story_round = Mock()
 
                 with patch(
                     "rene_game.game.pygame.mixer.music.get_busy",
@@ -540,7 +783,7 @@ class ProgressModeTests(unittest.TestCase):
         self.assertEqual(game.scene, "mode_select")
         game._start_background_music.assert_called_once_with()
 
-    def test_hud_progress_label_uses_progress_mode_stage(self):
+    def test_hud_story_label_uses_current_round(self):
         class RecordingFont:
             def __init__(self):
                 self.labels = []
@@ -550,8 +793,9 @@ class ProgressModeTests(unittest.TestCase):
                 return pygame.Surface((max(1, len(text) * 8), 20), pygame.SRCALPHA)
 
         game = self.make_game()
-        game.game_mode = GAME_MODE_PROGRESS
-        game.regular_kills = 5
+        game.game_mode = GAME_MODE_STORY
+        game.story_round = 1
+        game.story_enemies_killed = 3
         game.screen = pygame.Surface((960, 540))
         game.player = Mock(health=100, attack_speed_multiplier=1.0)
         game.font = RecordingFont()
@@ -559,7 +803,7 @@ class ProgressModeTests(unittest.TestCase):
 
         game.draw_ui()
 
-        self.assertIn("ENEMIES 5/10", game.small_font.labels)
+        self.assertIn("ROUND 1.1 ENEMIES 3/5", game.small_font.labels)
 
     def test_basketball_kill_awards_50_points(self):
         class KilledBall:
