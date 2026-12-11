@@ -1,0 +1,51 @@
+# ==========================================
+# Python Core & Bytecode
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# ==========================================
+# Virtual Environments (Local dependencies)
+# ==========================================
+venv/
+.venv/
+env/
+ENV/
+.env/
+
+# ==========================================
+# Pygame Specific & Builds
+# ==========================================
+# Local build artifacts if compiling or packaging into an executable (e.g., PyInstaller)
+build/
+dist/
+*.manifest
+*.spec
+
+# ==========================================
+# Secrets & Environment Variables (NEVER commit these)
+# ==========================================
+.env.local
+.env.development
+.env.production
+*.env
+
+# ==========================================
+# IDEs and Editors
+# ==========================================
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
+.DS_Store
+
+# ==========================================
+# Crash Logs & Diagnostic Dumps
+# ==========================================
+*.log
+crash_reports/
