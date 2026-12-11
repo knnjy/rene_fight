@@ -83,6 +83,7 @@ class Basketball:
 class Enemy:
     WIDTH = 64
     HEIGHT = 76
+    SPRITE_SCALE = 1.0
     ANIMATION_ROOT = os.path.join(
         os.path.dirname(os.path.dirname(__file__)),
         "assets",
@@ -94,7 +95,8 @@ class Enemy:
 
     def __init__(self, x, ground_y):
         self.rect = pygame.Rect(x, ground_y - self.HEIGHT, self.WIDTH, self.HEIGHT)
-        self.hp = 2
+        self.max_hp = 2
+        self.hp = self.max_hp
         self.speed = 95
         self.damage = 8
         self.attack_timer = 0.0
@@ -163,15 +165,53 @@ class Enemy:
 
         frame_index = int(frame_time * fps) % len(frames)
         image = pygame.transform.flip(frames[frame_index], True, False)
+        if self.SPRITE_SCALE != 1.0:
+            image = pygame.transform.scale(
+                image,
+                (
+                    round(image.get_width() * self.SPRITE_SCALE),
+                    round(image.get_height() * self.SPRITE_SCALE),
+                ),
+            )
         if self.flash_timer > 0:
             image = image.copy()
             image.fill((255, 40, 40), special_flags=pygame.BLEND_RGB_MULT)
         surface.blit(image, image.get_rect(midbottom=(self.rect.centerx, self.rect.bottom)))
 
-        # Two-hit health pips
-        for i in range(2):
-            c = YELLOW if i < self.hp else (75, 75, 75)
-            pygame.draw.circle(surface, c, (self.rect.centerx - 7 + i * 14, self.rect.y - 9), 4)
+        if self.max_hp > 2:
+            bar_width = max(self.rect.width, 120)
+            bar_rect = pygame.Rect(
+                self.rect.centerx - bar_width // 2,
+                self.rect.top - 17,
+                bar_width,
+                10,
+            )
+            pygame.draw.rect(surface, (55, 55, 65), bar_rect, border_radius=4)
+            fill_width = round((bar_width - 4) * self.hp / self.max_hp)
+            if fill_width:
+                pygame.draw.rect(
+                    surface,
+                    RED,
+                    (bar_rect.x + 2, bar_rect.y + 2, fill_width, bar_rect.height - 4),
+                    border_radius=3,
+                )
+            pygame.draw.rect(surface, WHITE, bar_rect, 1, border_radius=4)
+        else:
+            for i in range(2):
+                c = YELLOW if i < self.hp else (75, 75, 75)
+                pygame.draw.circle(surface, c, (self.rect.centerx - 7 + i * 14, self.rect.y - 9), 4)
+
+
+class Boss(Enemy):
+    WIDTH = 96
+    HEIGHT = 114
+    SPRITE_SCALE = 1.5
+
+    def __init__(self, x, ground_y, boss_type, max_hp):
+        super().__init__(x, ground_y)
+        self.boss_type = boss_type
+        self.max_hp = max_hp
+        self.hp = max_hp
 
 
 class Player:
@@ -192,6 +232,7 @@ class Player:
         self.x = float(self.rect.x)
         self.health = 100
         self.attack_cooldown = 0.0
+        self.attack_speed_multiplier = 1.0
         self.walk_phase = 0.0
         self.invulnerable = 0.0
         self.alive = True
@@ -275,7 +316,7 @@ class Player:
                 nearby,
                 key=lambda enemy: abs(enemy.rect.centerx - self.rect.centerx),
             )
-            self.attack_cooldown = 0.38
+            self.attack_cooldown = 0.38 / self.attack_speed_multiplier
             self.animation_state = "melee_attack"
             self.animation_timer = 0.42
             self.animation_state_time = 0.0
@@ -286,13 +327,17 @@ class Player:
             return "melee", nearby
 
         if not alive_enemies:
-            return None
+            self.attack_cooldown = 0.38 / self.attack_speed_multiplier
+            self.animation_state = "melee_attack"
+            self.animation_timer = 0.42
+            self.animation_state_time = 0.0
+            return "melee", []
 
         target = min(
             alive_enemies,
             key=lambda enemy: abs(enemy.rect.centerx - self.rect.centerx),
         )
-        self.attack_cooldown = 0.72
+        self.attack_cooldown = 0.72 / self.attack_speed_multiplier
         self.animation_state = "ranged_attack"
         self.animation_timer = 0.72
         self.animation_state_time = 0.0

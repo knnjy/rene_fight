@@ -3,7 +3,7 @@ import os
 import random
 import pygame
 from .settings import *
-from .entities import Player, Enemy, Basketball
+from .entities import Player, Enemy, Boss, Basketball
 
 
 DIFFICULTY_RULES = {
@@ -11,6 +11,57 @@ DIFFICULTY_RULES = {
     "Normal": {"enemy_speed": 95, "enemy_damage": 8, "spawn_multiplier": 1.0},
     "Hard": {"enemy_speed": 125, "enemy_damage": 12, "spawn_multiplier": 0.85},
 }
+SCORE_PER_KILL = 50
+SPAWN_PROGRESS_SECONDS = 30
+SPAWN_INTERVAL_START = 5.0
+SPAWN_INTERVAL_STEP = 0.5
+SPAWN_INTERVAL_MIN = 2.0
+SPAWN_GROUP_START_MAX = 2
+SPAWN_GROUP_MAX = 5
+ENEMY_SPAWN_GAP = 12
+ATTACK_SPEED_POWERUP_KILL_THRESHOLD = 10
+DOUBLE_ATTACK_SPEED = 2.0
+ATTACK_SPEED_POWERUP_MOVE_SPEED = 180.0
+GAME_MODE_ENDLESS = "endless"
+GAME_MODE_PROGRESS = "progress"
+PROGRESS_REGULAR_KILLS = 10
+MINI_BOSS_HP = 10
+FINAL_BOSS_HP = 20
+PROGRESS_SEGMENTS = 3
+
+
+class AttackSpeedPowerUp:
+    def __init__(self, image, carrier):
+        self.image = image
+        self.carrier = carrier
+        self.rect = image.get_rect()
+        self._follow_carrier()
+
+    def _follow_carrier(self):
+        self.rect.midbottom = (self.carrier.rect.centerx, self.carrier.rect.top - 4)
+
+    def update(self, player, dt):
+        if self.carrier is not None:
+            carrier = self.carrier
+            if carrier.alive and carrier.rect.right > -20:
+                self._follow_carrier()
+                return
+
+            drop_x = min(
+                max(carrier.rect.centerx, self.rect.width // 2),
+                WIDTH - self.rect.width // 2,
+            )
+            self.rect.midbottom = (drop_x, GROUND_Y)
+            self.carrier = None
+
+        distance = player.rect.centerx - self.rect.centerx
+        travel = min(abs(distance), ATTACK_SPEED_POWERUP_MOVE_SPEED * dt)
+        direction = 1 if distance > 0 else -1
+        self.rect.centerx += round(direction * travel)
+        self.rect.bottom = GROUND_Y
+
+    def draw(self, surface):
+        surface.blit(self.image, self.rect)
 
 
 class Game:
@@ -34,6 +85,13 @@ class Game:
         self.difficulty, self.fullscreen = self._load_settings()
         display_flags = pygame.FULLSCREEN if self.fullscreen else 0
         self.screen = pygame.display.set_mode((WIDTH, HEIGHT), display_flags)
+        powerup_path = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "assets",
+            "items",
+            "icon_2x_64.png",
+        )
+        self.attack_speed_powerup_image = pygame.image.load(powerup_path).convert_alpha()
         background_path = os.path.join(
             os.path.dirname(os.path.dirname(__file__)),
             "assets",
@@ -59,6 +117,10 @@ class Game:
             "leaderboard": pygame.Rect(button_x, 290, button_width, button_height),
             "settings": pygame.Rect(button_x, 360, button_width, button_height),
         }
+        self.mode_buttons = {
+            GAME_MODE_ENDLESS: pygame.Rect(button_x, 210, button_width, button_height),
+            GAME_MODE_PROGRESS: pygame.Rect(button_x, 320, button_width, button_height),
+        }
         self.back_button_rect = pygame.Rect((WIDTH - 200) // 2, HEIGHT - 82, 200, 50)
         self.difficulty_previous_rect = pygame.Rect(300, 225, 60, 54)
         self.difficulty_next_rect = pygame.Rect(600, 225, 60, 54)
@@ -66,6 +128,7 @@ class Game:
         self.game_over_menu_rect = pygame.Rect((WIDTH - 200) // 2, HEIGHT // 2 + 70, 200, 48)
         self.attack_button_rect = pygame.Rect(WIDTH - 178, HEIGHT - 105, 145, 68)
         self.scene = "menu"
+        self.game_mode = GAME_MODE_ENDLESS
         self.reset()
 
     def _load_settings(self):
@@ -118,22 +181,152 @@ class Game:
         self.player = Player(GROUND_Y)
         self.balls = []
         self.enemies = []
-        self.spawn_timer = 1.4
         self.elapsed = 0
+        self.spawn_timer = self._spawn_interval()
         self.score = 0
+        self.enemy_kills = 0
+        self.regular_kills = 0
+        self.progress_stage = "regular"
+        self.boss = None
+        self.attack_speed_powerup = None
+        self.attack_speed_powerup_pending = False
         self.game_over = False
+        self.won = False
         self.world_offset = 0
 
-    def start_new_game(self):
+    def start_new_game(self, mode=None):
+        if mode is not None:
+            self.game_mode = mode
         self.reset()
         self.scene = "playing"
 
-    def spawn_enemy(self):
-        enemy = Enemy(WIDTH + 20, GROUND_Y)
+    def spawn_enemy(self, x=WIDTH + 20):
+        enemy = Enemy(x, GROUND_Y)
         rules = DIFFICULTY_RULES[self.difficulty]
         enemy.speed = rules["enemy_speed"]
         enemy.damage = rules["enemy_damage"]
         self.enemies.append(enemy)
+
+    def _spawn_interval(self):
+        progress_steps = int(self.elapsed // SPAWN_PROGRESS_SECONDS)
+        interval = max(
+            SPAWN_INTERVAL_MIN,
+            SPAWN_INTERVAL_START - progress_steps * SPAWN_INTERVAL_STEP,
+        )
+        return interval * DIFFICULTY_RULES[self.difficulty]["spawn_multiplier"]
+
+    def _max_spawn_group_size(self):
+        progress_steps = int(self.elapsed // SPAWN_PROGRESS_SECONDS)
+        return min(SPAWN_GROUP_MAX, SPAWN_GROUP_START_MAX + progress_steps)
+
+    def _spawn_enemy_group(self):
+        group_size = random.randint(1, self._max_spawn_group_size())
+        spawn_x = max(
+            [WIDTH + 20]
+            + [
+                enemy.rect.right + ENEMY_SPAWN_GAP
+                for enemy in self.enemies
+                if enemy.alive
+            ]
+        )
+        spacing = Enemy.WIDTH + ENEMY_SPAWN_GAP
+        for index in range(group_size):
+            self.spawn_enemy(spawn_x + index * spacing)
+        self._attach_pending_attack_speed_powerup()
+
+    def _spawn_boss(self, boss_type):
+        max_hp = MINI_BOSS_HP if boss_type == "mini" else FINAL_BOSS_HP
+        spawn_x = max(
+            [WIDTH + 20]
+            + [
+                enemy.rect.right + ENEMY_SPAWN_GAP
+                for enemy in self.enemies
+                if enemy.alive
+            ]
+        )
+        boss = Boss(spawn_x, GROUND_Y, boss_type, max_hp)
+        rules = DIFFICULTY_RULES[self.difficulty]
+        boss.speed = rules["enemy_speed"]
+        boss.damage = rules["enemy_damage"]
+        self.boss = boss
+        self.enemies.append(boss)
+        self._attach_pending_attack_speed_powerup()
+
+    def _register_enemy_kill(self, enemy):
+        self.score += SCORE_PER_KILL
+        self.enemy_kills += 1
+        if (
+            self.enemy_kills == ATTACK_SPEED_POWERUP_KILL_THRESHOLD
+            and self.attack_speed_powerup is None
+        ):
+            self.attack_speed_powerup_pending = True
+            self._attach_pending_attack_speed_powerup()
+
+        if self.game_mode != GAME_MODE_PROGRESS:
+            return
+
+        if isinstance(enemy, Boss):
+            if enemy.boss_type == "mini":
+                self.progress_stage = "final_boss"
+                self._spawn_boss("final")
+            elif enemy.boss_type == "final":
+                self.progress_stage = "complete"
+                self.won = True
+                self.game_over = True
+                self._record_score()
+        elif self.progress_stage == "regular":
+            self.regular_kills += 1
+            if self.regular_kills >= PROGRESS_REGULAR_KILLS:
+                self.progress_stage = "mini_boss"
+                self._spawn_boss("mini")
+
+    def _attach_pending_attack_speed_powerup(self):
+        if not self.attack_speed_powerup_pending or self.attack_speed_powerup is not None:
+            return
+
+        living_enemies = [enemy for enemy in self.enemies if enemy.alive]
+        if not living_enemies:
+            return
+
+        carrier = min(
+            living_enemies,
+            key=lambda enemy: abs(enemy.rect.centerx - self.player.rect.centerx),
+        )
+        self.attack_speed_powerup = AttackSpeedPowerUp(
+            self.attack_speed_powerup_image,
+            carrier,
+        )
+        self.attack_speed_powerup_pending = False
+
+    def _update_attack_speed_powerup(self, dt):
+        if self.attack_speed_powerup is None:
+            return
+
+        self.attack_speed_powerup.update(self.player, dt)
+        if (
+            self.attack_speed_powerup.carrier is None
+            and self.attack_speed_powerup.rect.colliderect(self.player.rect)
+        ):
+            self.player.attack_speed_multiplier = DOUBLE_ATTACK_SPEED
+            self.attack_speed_powerup = None
+
+    def _progress_bar_state(self):
+        if self.won:
+            return 1.0, "WINNER!"
+        if self.progress_stage == "regular":
+            progress = min(self.regular_kills / PROGRESS_REGULAR_KILLS, 1.0)
+            return progress / PROGRESS_SEGMENTS, (
+                f"ENEMIES {self.regular_kills}/{PROGRESS_REGULAR_KILLS}"
+            )
+
+        boss_progress = 1.0 - self.boss.hp / self.boss.max_hp
+        if self.progress_stage == "mini_boss":
+            return (1.0 + boss_progress) / PROGRESS_SEGMENTS, (
+                f"MINI-BOSS {self.boss.hp}/{self.boss.max_hp} HP"
+            )
+        return (2.0 + boss_progress) / PROGRESS_SEGMENTS, (
+            f"FINAL BOSS {self.boss.hp}/{self.boss.max_hp} HP"
+        )
 
     def _change_difficulty(self, direction):
         difficulties = list(DIFFICULTY_RULES)
@@ -165,7 +358,7 @@ class Game:
         if attack_type == "melee":
             for enemy in target:
                 if not enemy.alive:
-                    self.score += 100
+                    self._register_enemy_kill(enemy)
             return
 
         direction = 1 if target.rect.centerx >= self.player.rect.centerx else -1
@@ -182,7 +375,7 @@ class Game:
                     if event.key == pygame.K_ESCAPE:
                         return False
                     if event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_1):
-                        self.start_new_game()
+                        self.scene = "mode_select"
                     elif event.key == pygame.K_2:
                         self.scene = "leaderboard"
                     elif event.key == pygame.K_3:
@@ -191,10 +384,25 @@ class Game:
                     for action, rect in self.main_menu_buttons.items():
                         if rect.collidepoint(event.pos):
                             if action == "new_game":
-                                self.start_new_game()
+                                self.scene = "mode_select"
                             else:
                                 self.scene = action
                             break
+            elif self.scene == "mode_select":
+                if event.type == pygame.KEYDOWN:
+                    if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+                        self.scene = "menu"
+                    elif event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_1):
+                        self.start_new_game(GAME_MODE_ENDLESS)
+                    elif event.key == pygame.K_2:
+                        self.start_new_game(GAME_MODE_PROGRESS)
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    if self.mode_buttons[GAME_MODE_ENDLESS].collidepoint(event.pos):
+                        self.start_new_game(GAME_MODE_ENDLESS)
+                    elif self.mode_buttons[GAME_MODE_PROGRESS].collidepoint(event.pos):
+                        self.start_new_game(GAME_MODE_PROGRESS)
+                    elif self.back_button_rect.collidepoint(event.pos):
+                        self.scene = "menu"
             elif self.scene == "leaderboard":
                 if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
                     self.scene = "menu"
@@ -247,25 +455,24 @@ class Game:
         movement = int(keys[pygame.K_d]) - int(keys[pygame.K_a])
         self.player.update(dt, movement)
 
-        self.spawn_timer -= dt
-        if self.spawn_timer <= 0:
-            self.spawn_enemy()
-            rules = DIFFICULTY_RULES[self.difficulty]
-            spawn_interval = max(1.05, 2.25 - self.elapsed * 0.012)
-            self.spawn_timer = (
-                spawn_interval * rules["spawn_multiplier"] + random.uniform(0, 0.45)
-            )
+        if self.game_mode == GAME_MODE_ENDLESS or self.progress_stage == "regular":
+            self.spawn_timer -= dt
+            if self.spawn_timer <= 0:
+                self._spawn_enemy_group()
+                self.spawn_timer = self._spawn_interval()
 
         for enemy in self.enemies:
-            enemy.update(dt, self.player, self.player.take_damage)
+            if enemy.alive:
+                enemy.update(dt, self.player, self.player.take_damage)
 
         for ball in self.balls:
             if ball.update(dt):
-                self.score += 100
+                self._register_enemy_kill(ball.target)
         self.balls = [ball for ball in self.balls if ball.alive]
+        self._update_attack_speed_powerup(dt)
 
         self.enemies = [e for e in self.enemies if e.alive and e.rect.right > -20]
-        if not self.player.alive:
+        if not self.game_over and not self.player.alive:
             self.game_over = True
             self._record_score()
 
@@ -285,6 +492,38 @@ class Game:
         pygame.draw.rect(self.screen, GREEN, (25, 23, int(218 * self.player.health / 100), 18), border_radius=5)
         self.screen.blit(self.font.render(f"RENE  {self.player.health}/100", True, WHITE), (22, 51))
         self.screen.blit(self.font.render(f"SCORE  {self.score}", True, WHITE), (WIDTH - 175, 24))
+
+        if self.game_mode == GAME_MODE_PROGRESS:
+            progress, progress_label = self._progress_bar_state()
+            progress_rect = pygame.Rect((WIDTH - 280) // 2, 20, 280, 20)
+            pygame.draw.rect(self.screen, (55, 55, 65), progress_rect, border_radius=6)
+            fill_width = round((progress_rect.width - 6) * progress)
+            if fill_width:
+                fill_rect = pygame.Rect(
+                    progress_rect.x + 3,
+                    progress_rect.y + 3,
+                    fill_width,
+                    progress_rect.height - 6,
+                )
+                pygame.draw.rect(self.screen, ORANGE, fill_rect, border_radius=4)
+            pygame.draw.rect(
+                self.screen,
+                (110, 132, 155),
+                progress_rect,
+                2,
+                border_radius=6,
+            )
+            progress_text = self.small_font.render(progress_label, True, WHITE)
+            self.screen.blit(
+                progress_text,
+                progress_text.get_rect(center=(WIDTH // 2, 52)),
+            )
+
+        if self.player.attack_speed_multiplier == DOUBLE_ATTACK_SPEED:
+            self.screen.blit(
+                self.small_font.render("2X ATTACK SPEED", True, YELLOW),
+                (WIDTH - 175, 52),
+            )
         self.screen.blit(self.small_font.render("A/D: RUN   SPACE: NEAR = PUNCH, FAR = THROW   |   ESC: MENU", True, (205, 210, 220)), (22, HEIGHT - 27))
 
         # On-screen attack control
@@ -313,6 +552,22 @@ class Game:
             self._draw_button(rect, labels[action])
         hint = self.small_font.render("1 / 2 / 3 to select  |  ESC to quit", True, WHITE)
         self.screen.blit(hint, hint.get_rect(center=(WIDTH // 2, HEIGHT - 28)))
+
+    def draw_mode_select(self):
+        self.draw_menu_background()
+        title = self.big_font.render("SELECT GAME MODE", True, WHITE)
+        self.screen.blit(title, title.get_rect(center=(WIDTH // 2, 115)))
+        self._draw_button(self.mode_buttons[GAME_MODE_ENDLESS], "ENDLESS MODE")
+        endless_hint = self.small_font.render("Survive until Rene is defeated", True, WHITE)
+        self.screen.blit(endless_hint, endless_hint.get_rect(center=(WIDTH // 2, 280)))
+        self._draw_button(self.mode_buttons[GAME_MODE_PROGRESS], "PROGRESS MODE")
+        progress_hint = self.small_font.render(
+            "Defeat 10 enemies, then the mini-boss and final boss",
+            True,
+            WHITE,
+        )
+        self.screen.blit(progress_hint, progress_hint.get_rect(center=(WIDTH // 2, 390)))
+        self._draw_button(self.back_button_rect, "BACK")
 
     def draw_leaderboard(self):
         self.draw_menu_background()
@@ -346,6 +601,10 @@ class Game:
             self.draw_main_menu()
             pygame.display.flip()
             return
+        if self.scene == "mode_select":
+            self.draw_mode_select()
+            pygame.display.flip()
+            return
         if self.scene == "leaderboard":
             self.draw_leaderboard()
             pygame.display.flip()
@@ -361,15 +620,22 @@ class Game:
         for ball in self.balls:
             ball.draw(self.screen)
         self.player.draw(self.screen)
+        if self.attack_speed_powerup is not None:
+            self.attack_speed_powerup.draw(self.screen)
         self.draw_ui()
 
         if self.game_over:
             shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
             shade.fill((0, 0, 0, 175))
             self.screen.blit(shade, (0, 0))
-            title = self.big_font.render("GAME OVER", True, WHITE)
+            title_text = "WINNER!" if self.won else "GAME OVER"
+            title = self.big_font.render(title_text, True, WHITE)
             self.screen.blit(title, title.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 45)))
-            sub = self.font.render(f"Final score: {self.score}   |   Press R to restart", True, YELLOW)
+            if self.won:
+                message = f"Final boss defeated!   |   Final score: {self.score}   |   Press R to restart"
+            else:
+                message = f"Final score: {self.score}   |   Press R to restart"
+            sub = self.font.render(message, True, YELLOW)
             self.screen.blit(sub, sub.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 20)))
             self._draw_button(self.game_over_menu_rect, "MAIN MENU")
 
